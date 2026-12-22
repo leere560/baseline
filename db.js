@@ -1,12 +1,13 @@
 /**
  * db.js — On-device storage layer (IndexedDB) + Ephemeral RAM mode + Local Backup.
- * Zero network calls. All photo bytes stay strictly inside the user's device.
+ * Zero network calls. All photo bytes and saved comparisons stay strictly on-device.
  */
 
 const DB_NAME = 'BaselineVault';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PHOTOS = 'photos';
 const STORE_SETTINGS = 'settings';
+const STORE_COMPARISONS = 'comparisons';
 
 export const DEFAULT_SETTINGS = {
   storageMode: 'vault', // 'vault' | 'ephemeral'
@@ -36,6 +37,10 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
         db.createObjectStore(STORE_SETTINGS, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORE_COMPARISONS)) {
+        const compStore = db.createObjectStore(STORE_COMPARISONS, { keyPath: 'id' });
+        compStore.createIndex('createdAt', 'createdAt', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -143,6 +148,27 @@ export async function clearAllPhotos() {
   await runTx(STORE_PHOTOS, 'readwrite', (store) => store.clear());
 }
 
+export async function loadAllComparisons() {
+  try {
+    const rows = await runTx(STORE_COMPARISONS, 'readonly', (store) => store.getAll());
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveComparisonRecord(record) {
+  await runTx(STORE_COMPARISONS, 'readwrite', (store) => store.put(record));
+}
+
+export async function deleteComparisonRecord(id) {
+  await runTx(STORE_COMPARISONS, 'readwrite', (store) => store.delete(id));
+}
+
+export async function clearAllComparisons() {
+  await runTx(STORE_COMPARISONS, 'readwrite', (store) => store.clear());
+}
+
 /**
  * Generates a lightweight thumbnail and reads natural dimensions.
  * Optionally downscales oversized photos locally if compressOnSave is enabled.
@@ -165,7 +191,6 @@ export function processImageBlob(blob, { compressOnSave = false, maxDim = 2048, 
       let storedBlob = blob;
 
       try {
-        // Generate fast local thumbnail for filmstrip & strip views
         if (width && height) {
           const tScale = Math.min(1, thumbDim / Math.max(width, height));
           const tw = Math.max(1, Math.round(width * tScale));
@@ -177,7 +202,6 @@ export function processImageBlob(blob, { compressOnSave = false, maxDim = 2048, 
           tCtx.drawImage(img, 0, 0, tw, th);
           thumbBlob = await new Promise((r) => tCanvas.toBlob(r, 'image/jpeg', 0.78));
 
-          // Optional space-saving local resize for very large originals
           if (compressOnSave && Math.max(width, height) > maxDim) {
             const cScale = maxDim / Math.max(width, height);
             const cw = Math.max(1, Math.round(width * cScale));
@@ -207,7 +231,6 @@ export function processImageBlob(blob, { compressOnSave = false, maxDim = 2048, 
     };
 
     img.onerror = () => {
-      // Browser cannot natively decode (e.g., HEIC in desktop Chrome) — still preserve raw file
       finish({
         blob,
         thumbBlob: null,
@@ -248,7 +271,7 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
-export async function buildBackupBlob(photos, settings) {
+export async function buildBackupBlob(photos, settings, comparisons = []) {
   const serializedPhotos = [];
   for (const p of photos) {
     const dataUrl = p.blob ? await blobToDataUrl(p.blob) : null;
@@ -268,6 +291,7 @@ export async function buildBackupBlob(photos, settings) {
       waist: p.waist,
       note: p.note,
       align: p.align,
+      landmarks: p.landmarks || null,
       fingerprint: p.fingerprint,
       dataUrl,
       thumbDataUrl,
@@ -276,10 +300,11 @@ export async function buildBackupBlob(photos, settings) {
 
   const payload = {
     app: 'Baseline',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     settings,
     photos: serializedPhotos,
+    comparisons,
   };
 
   return new Blob([JSON.stringify(payload)], { type: 'application/json' });
@@ -312,13 +337,16 @@ export async function parseBackupFile(file) {
       waist: typeof item.waist === 'number' ? item.waist : null,
       note: item.note || '',
       align: item.align || { scale: 1, x: 0, y: 0, rotate: 0 },
+      landmarks: item.landmarks || null,
       fingerprint: item.fingerprint || `${item.filename}|${item.fileSize}|${item.takenAt}`,
       blob,
       thumbBlob,
     });
   }
+  const restoredComparisons = Array.isArray(data.comparisons) ? data.comparisons : [];
   return {
     settings: data.settings || null,
     photos: restoredPhotos,
+    comparisons: restoredComparisons,
   };
 }

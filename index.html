@@ -65,6 +65,10 @@
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
           <span class="btn-label">Add Photos</span>
         </button>
+        <button id="saved-btn" class="icon-btn" type="button" aria-label="Open saved comparisons" title="Saved Comparisons">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 3.5h10a1 1 0 0 1 1 1v12.5l-6-3.6-6 3.6V4.5a1 1 0 0 1 1-1Z"/></svg>
+          <span id="saved-count" class="count-badge" hidden>0</span>
+        </button>
         <button id="library-btn" class="icon-btn" type="button" aria-label="Open photo library" title="Photo Library">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3" width="6" height="6" rx="1.2"/><rect x="11.5" y="3" width="6" height="6" rx="1.2"/><rect x="2.5" y="11" width="6" height="6" rx="1.2"/><rect x="11.5" y="11" width="6" height="6" rx="1.2"/></svg>
           <span id="library-count" class="count-badge" hidden>0</span>
@@ -117,11 +121,11 @@
           <div class="empty-pillars">
             <div>
               <h3 class="pillar-title">On-Device Vault</h3>
-              <p class="pillar-desc">Saved locally on this device so your timeline stays ready, or switch to ephemeral mode anytime.</p>
+              <p class="pillar-desc">Saved locally on this device so your timeline and comparisons stay ready, or switch to ephemeral mode anytime.</p>
             </div>
             <div>
-              <h3 class="pillar-title">EXIF &amp; HEIC Aware</h3>
-              <p class="pillar-desc">Automatically reads original iPhone capture dates and sorts week-over-week or month-over-month.</p>
+              <h3 class="pillar-title">3-Point Auto-Align</h3>
+              <p class="pillar-desc">Mark Shoulders, Waist, and Hips once per photo to automatically match scale, position, and tilt across any pair.</p>
             </div>
             <div>
               <h3 class="pillar-title">Airplane-Mode Ready</h3>
@@ -158,7 +162,15 @@
               <span id="delta-days">Same day</span>
               <span id="delta-weight" class="delta-weight" hidden></span>
             </div>
-            <button id="align-toggle-btn" class="tool-chip" type="button" title="Zoom, pan, and tilt framing (A)">
+            <button id="save-comp-btn" class="tool-chip" type="button" title="Save this comparison or export PNG">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 2.5h9v11.5L8 11l-4.5 3V2.5Z"/></svg>
+              Save
+            </button>
+            <button id="points-toggle-btn" class="tool-chip" type="button" title="Mark Shoulder, Waist, and Hip points to auto-align (P)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4.5"/><line x1="8" y1="1.5" x2="8" y2="4"/><line x1="8" y1="12" x2="8" y2="14.5"/><line x1="1.5" y1="8" x2="4" y2="8"/><line x1="12" y1="8" x2="14.5" y2="8"/></svg>
+              Auto-Align
+            </button>
+            <button id="align-toggle-btn" class="tool-chip" type="button" title="Manual zoom, pan, and tilt framing (A)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 2H2v3M11 2h3v3M5 14H2v-3M11 14h3v-3M8 5v6M5 8h6"/></svg>
               Align
             </button>
@@ -190,6 +202,7 @@
                   <strong>Preview unavailable in this browser</strong>
                   <span>iPhone HEIC photos render natively in Safari on iPhone, iPad, and Mac.</span>
                 </div>
+                <div id="landmarks-a" class="landmarks-layer" data-slot="a" hidden></div>
                 <div class="guides-layer" data-guides-container hidden>
                   <div class="guide-line-v"></div>
                   <div class="guide-line-h" data-guide="shoulder"><span class="guide-tag">Shoulders</span></div>
@@ -225,6 +238,7 @@
                   <strong>Preview unavailable in this browser</strong>
                   <span>iPhone HEIC photos render natively in Safari on iPhone, iPad, and Mac.</span>
                 </div>
+                <div id="landmarks-b" class="landmarks-layer" data-slot="b" hidden></div>
                 <div class="guides-layer" data-guides-container hidden>
                   <div class="guide-line-v"></div>
                   <div class="guide-line-h" data-guide="shoulder"><span class="guide-tag">Shoulders</span></div>
@@ -335,29 +349,68 @@
           </div>
         </div>
 
-        <!-- Precision Align Dock -->
+        <!-- Precision Align & Landmark Auto-Align Dock -->
         <div id="align-dock" class="align-dock" hidden>
-          <div class="align-controls-row">
-            <div class="pill-group" id="align-target-group" role="group" aria-label="Alignment target">
-              <button class="pill-btn active" data-target="a" type="button">Adjust A</button>
-              <button class="pill-btn" data-target="b" type="button">Adjust B</button>
-              <button class="pill-btn" data-target="both" type="button">Sync Both</button>
+          <div class="align-dock-top">
+            <div class="pill-group" id="align-mode-group" role="tablist" aria-label="Alignment mode">
+              <button class="pill-btn active" data-align-mode="points" role="tab" type="button">Mark Points</button>
+              <button class="pill-btn" data-align-mode="manual" role="tab" type="button">Manual</button>
             </div>
-            <label class="slider-control">
-              <span>Zoom</span>
-              <input id="align-zoom" type="range" min="50" max="300" step="1" value="100">
-              <span id="align-zoom-val" class="slider-val tabular">100%</span>
-            </label>
-            <label class="slider-control">
-              <span>Tilt</span>
-              <input id="align-rotate" type="range" min="-15" max="15" step="0.5" value="0">
-              <span id="align-rotate-val" class="slider-val tabular">0.0°</span>
-            </label>
+            <span id="landmark-prompt" class="landmark-prompt">Tap Shoulder on A</span>
+            <div class="control-group">
+              <button id="align-done-btn" class="btn-primary" style="height:30px;padding:0 12px;font-size:12px;" type="button">Done</button>
+            </div>
           </div>
-          <div class="control-group">
-            <span class="align-hint">Drag photo to pan · Scroll or pinch to zoom</span>
-            <button id="align-reset-btn" class="btn-secondary" type="button">Reset</button>
-            <button id="align-done-btn" class="btn-primary" type="button">Done</button>
+
+          <!-- Sub-panel A: 3-Point Landmark Auto-Align -->
+          <div id="align-points-panel" class="align-subpanel">
+            <div class="landmark-chips" id="landmark-chips" role="group" aria-label="Select landmark point">
+              <button class="lm-chip lm-shoulder active" data-landmark="shoulder" type="button">
+                <span class="lm-dot"></span>
+                <span>1 · Shoulder</span>
+                <span class="lm-status" id="lm-status-shoulder"></span>
+              </button>
+              <button class="lm-chip lm-waist" data-landmark="waist" type="button">
+                <span class="lm-dot"></span>
+                <span>2 · Waist</span>
+                <span class="lm-status" id="lm-status-waist"></span>
+              </button>
+              <button class="lm-chip lm-hip" data-landmark="hip" type="button">
+                <span class="lm-dot"></span>
+                <span>3 · Hip</span>
+                <span class="lm-status" id="lm-status-hip"></span>
+              </button>
+            </div>
+            <div class="control-group">
+              <button id="clear-points-a-btn" class="btn-secondary" style="height:30px;font-size:12px;" type="button">Clear A</button>
+              <button id="clear-points-b-btn" class="btn-secondary" style="height:30px;font-size:12px;" type="button">Clear B</button>
+              <button id="run-auto-align-btn" class="btn-primary" style="height:30px;font-size:12px;" type="button" disabled>Auto-Align Pair</button>
+            </div>
+          </div>
+
+          <!-- Sub-panel B: Manual Zoom / Tilt / Pan -->
+          <div id="align-manual-panel" class="align-subpanel" hidden>
+            <div class="align-controls-row">
+              <div class="pill-group" id="align-target-group" role="group" aria-label="Alignment target">
+                <button class="pill-btn active" data-target="a" type="button">Adjust A</button>
+                <button class="pill-btn" data-target="b" type="button">Adjust B</button>
+                <button class="pill-btn" data-target="both" type="button">Sync Both</button>
+              </div>
+              <label class="slider-control">
+                <span>Zoom</span>
+                <input id="align-zoom" type="range" min="50" max="300" step="1" value="100">
+                <span id="align-zoom-val" class="slider-val tabular">100%</span>
+              </label>
+              <label class="slider-control">
+                <span>Tilt</span>
+                <input id="align-rotate" type="range" min="-15" max="15" step="0.5" value="0">
+                <span id="align-rotate-val" class="slider-val tabular">0.0°</span>
+              </label>
+            </div>
+            <div class="control-group">
+              <span class="align-hint">Drag photo to pan · Pinch or scroll to zoom</span>
+              <button id="align-reset-btn" class="btn-secondary" style="height:30px;font-size:12px;" type="button">Reset</button>
+            </div>
           </div>
         </div>
 
@@ -388,18 +441,23 @@
   <!-- Shared Backdrop -->
   <div id="backdrop" class="backdrop" hidden></div>
 
-  <!-- Library Slide-Over Drawer -->
-  <aside id="library-drawer" class="library-drawer" aria-label="Photo Library" hidden>
+  <!-- Library & Saved Comparisons Slide-Over Drawer -->
+  <aside id="library-drawer" class="library-drawer" aria-label="Library and Saved Comparisons" hidden>
     <div class="drawer-header">
-      <h2>Photo Library</h2>
+      <div class="pill-group" id="drawer-tabs" role="tablist">
+        <button class="pill-btn active" data-drawer-tab="photos" role="tab" type="button">Photos</button>
+        <button class="pill-btn" data-drawer-tab="saved" role="tab" type="button">Saved</button>
+      </div>
       <div class="control-group">
         <button id="drawer-add-btn" class="btn-primary" type="button">+ Add</button>
-        <button id="drawer-close-btn" class="icon-btn" type="button" aria-label="Close library">
+        <button id="drawer-close-btn" class="icon-btn" type="button" aria-label="Close drawer">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="5" y1="5" x2="15" y2="15"/><line x1="15" y1="5" x2="5" y2="15"/></svg>
         </button>
       </div>
     </div>
-    <div class="drawer-toolbar">
+
+    <!-- Photos Tab Toolbar -->
+    <div id="library-photos-toolbar" class="drawer-toolbar">
       <div class="pill-group" id="library-group-by">
         <button class="pill-btn active" data-groupby="month" type="button">By Month</button>
         <button class="pill-btn" data-groupby="week" type="button">By Week</button>
@@ -416,8 +474,74 @@
         <button id="batch-delete-btn" class="btn-danger" style="height:28px;padding:0 9px;font-size:11.5px;" type="button">Delete</button>
       </div>
     </div>
+
     <div id="library-content" class="drawer-body"></div>
+    <div id="saved-content" class="drawer-body" hidden></div>
   </aside>
+
+  <!-- Save Comparison Modal -->
+  <div id="save-comp-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="save-comp-title-heading" hidden>
+    <div class="modal-header">
+      <h2 id="save-comp-title-heading">Save Comparison</h2>
+      <button id="save-comp-close" class="icon-btn" type="button" aria-label="Close">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="5" y1="5" x2="15" y2="15"/><line x1="15" y1="5" x2="5" y2="15"/></svg>
+      </button>
+    </div>
+    <form id="save-comp-form" class="modal-body">
+      <div class="comp-preview-pair">
+        <div class="comp-preview-thumb">
+          <img id="save-preview-a" alt="Before preview">
+          <span class="comp-preview-label tabular" id="save-preview-label-a">A</span>
+        </div>
+        <div class="comp-preview-thumb">
+          <img id="save-preview-b" alt="After preview">
+          <span class="comp-preview-label tabular" id="save-preview-label-b">B</span>
+        </div>
+      </div>
+
+      <div class="comp-preview-meta tabular" id="save-comp-meta"></div>
+
+      <div class="field">
+        <label for="save-comp-title">Title</label>
+        <input id="save-comp-title" class="text-input" type="text" maxlength="100" required placeholder="e.g. Month 1 vs Month 4">
+      </div>
+
+      <div class="field">
+        <label for="save-comp-note">Notes (optional)</label>
+        <textarea id="save-comp-note" class="textarea-input" placeholder="Milestone reflections, training phase, lighting notes..."></textarea>
+      </div>
+
+      <div class="settings-section">
+        <h3 class="settings-section-title">PNG Export Options (On-Device)</h3>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label">Include title &amp; dates on exported PNG</div>
+            <div class="setting-desc">Renders a clean side-by-side image saved straight to Files.</div>
+          </div>
+          <label class="switch">
+            <input id="export-include-labels" type="checkbox" checked>
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label">Include weights on exported PNG</div>
+          </div>
+          <label class="switch">
+            <input id="export-include-weights" type="checkbox" checked>
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+      </div>
+    </form>
+    <div class="modal-footer">
+      <button id="save-comp-export-btn" class="btn-secondary" type="button">Export PNG to Files</button>
+      <div class="control-group">
+        <button id="save-comp-cancel" class="btn-secondary" type="button">Cancel</button>
+        <button id="save-comp-submit" class="btn-primary" type="submit" form="save-comp-form">Save to Vault</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Photo Edit / Inspector Modal -->
   <div id="photo-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title" hidden>
@@ -495,7 +619,7 @@
           <span id="network-badge" class="tabular" style="font-size:11px;">Checking...</span>
         </div>
         <div class="privacy-banner-text">
-          Your photos are read directly from Files into local device memory. A strict browser security policy blocks all outbound network connections—even in Airplane Mode, everything works locally.
+          Your photos and saved comparisons live strictly inside this device. A strict browser security policy blocks all outbound network connections—even in Airplane Mode, everything works locally.
         </div>
       </div>
 
@@ -571,7 +695,7 @@
 
       <div class="settings-section">
         <h3 class="settings-section-title">Reset</h3>
-        <button id="clear-vault-btn" class="btn-danger" style="width:100%;" type="button">Clear All On-Device Photos</button>
+        <button id="clear-vault-btn" class="btn-danger" style="width:100%;" type="button">Clear All On-Device Data</button>
       </div>
     </div>
   </div>

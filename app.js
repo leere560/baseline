@@ -1,10 +1,20 @@
 /**
- * app.js — Baseline UI controller, comparison stages, touch/pointer gestures,
- * alignment engine, timeline grouping, and privacy shield.
+ * app.js — Baseline UI controller, 4 comparison modes, 3-point landmark auto-alignment,
+ * saved comparisons, local PNG compositor export, touch/pointer gestures, and privacy shield.
  * Zero network calls.
  */
 
 import { extractPhotoMetadata } from './exif.js';
+import {
+  LANDMARK_KEYS,
+  LANDMARK_META,
+  getContainedRect,
+  alignTransformCss,
+  imagePointToViewport,
+  viewportPointToImage,
+  computeAutoAlignment,
+  renderComparisonPng,
+} from './align.js';
 import {
   DEFAULT_SETTINGS,
   loadSettings,
@@ -13,6 +23,10 @@ import {
   savePhotoRecord,
   deletePhotoRecord,
   clearAllPhotos,
+  loadAllComparisons,
+  saveComparisonRecord,
+  deleteComparisonRecord,
+  clearAllComparisons,
   processImageBlob,
   requestPersistentStorage,
   getStorageInfo,
@@ -24,15 +38,19 @@ const MS_DAY = 86400000;
 
 const state = {
   photos: [],
+  comparisons: [],
   settings: { ...DEFAULT_SETTINGS },
   mode: 'side', // 'side' | 'slider' | 'overlay' | 'strip'
   poseFilter: 'all', // 'all' | 'front' | 'side' | 'back'
   slotAId: null,
   slotBId: null,
-  activePickerSlot: 'b', // which slot filmstrip taps assign ('a' | 'b')
+  activePickerSlot: 'b',
   activePreset: null,
   alignOpen: false,
+  alignMode: 'points', // 'points' | 'manual'
   alignTarget: 'a', // 'a' | 'b' | 'both'
+  activeLandmark: 'shoulder', // 'shoulder' | 'waist' | 'hip'
+  markingNextSlot: 'a', // 'a' | 'b'
   sliderPos: 50,
   sliderHorizontal: false,
   overlayOpacity: 50,
@@ -40,6 +58,7 @@ const state = {
   blinkState: true,
   stripCadence: 'monthly', // 'monthly' | 'weekly' | 'all'
   stripCols: 4,
+  drawerTab: 'photos', // 'photos' | 'saved'
   libraryGroupBy: 'month', // 'month' | 'week' | 'flat'
   librarySelectMode: false,
   selectedIds: new Set(),
@@ -95,6 +114,8 @@ const els = {
   addPhotosBtn: $('add-photos-btn'),
   emptyAddBtn: $('empty-add-btn'),
   emptyRestoreBtn: $('empty-restore-btn'),
+  savedBtn: $('saved-btn'),
+  savedCount: $('saved-count'),
   libraryBtn: $('library-btn'),
   libraryCount: $('library-count'),
   blurToggleBtn: $('blur-toggle-btn'),
@@ -108,6 +129,8 @@ const els = {
   presetBar: $('preset-bar'),
   deltaDays: $('delta-days'),
   deltaWeight: $('delta-weight'),
+  saveCompBtn: $('save-comp-btn'),
+  pointsToggleBtn: $('points-toggle-btn'),
   alignToggleBtn: $('align-toggle-btn'),
   guidesToggleBtn: $('guides-toggle-btn'),
 
@@ -124,6 +147,8 @@ const els = {
   imgB: $('img-b'),
   fallbackA: $('fallback-a'),
   fallbackB: $('fallback-b'),
+  landmarksA: $('landmarks-a'),
+  landmarksB: $('landmarks-b'),
   metaPillA: $('meta-pill-a'),
   metaPillB: $('meta-pill-b'),
   dateA: $('date-a'),
@@ -167,6 +192,17 @@ const els = {
   stripGrid: $('strip-grid'),
 
   alignDock: $('align-dock'),
+  alignModeGroup: $('align-mode-group'),
+  landmarkPrompt: $('landmark-prompt'),
+  alignPointsPanel: $('align-points-panel'),
+  alignManualPanel: $('align-manual-panel'),
+  landmarkChips: $('landmark-chips'),
+  lmStatusShoulder: $('lm-status-shoulder'),
+  lmStatusWaist: $('lm-status-waist'),
+  lmStatusHip: $('lm-status-hip'),
+  clearPointsABtn: $('clear-points-a-btn'),
+  clearPointsBBtn: $('clear-points-b-btn'),
+  runAutoAlignBtn: $('run-auto-align-btn'),
   alignTargetGroup: $('align-target-group'),
   alignZoom: $('align-zoom'),
   alignZoomVal: $('align-zoom-val'),
@@ -185,14 +221,33 @@ const els = {
   backdrop: $('backdrop'),
 
   libraryDrawer: $('library-drawer'),
+  drawerTabs: $('drawer-tabs'),
   drawerAddBtn: $('drawer-add-btn'),
   drawerCloseBtn: $('drawer-close-btn'),
+  libraryPhotosToolbar: $('library-photos-toolbar'),
   libraryGroupBy: $('library-group-by'),
   librarySelectBtn: $('library-select-btn'),
   libraryBatchBar: $('library-batch-bar'),
   batchCount: $('batch-count'),
   batchDeleteBtn: $('batch-delete-btn'),
   libraryContent: $('library-content'),
+  savedContent: $('saved-content'),
+
+  saveCompModal: $('save-comp-modal'),
+  saveCompClose: $('save-comp-close'),
+  saveCompForm: $('save-comp-form'),
+  savePreviewA: $('save-preview-a'),
+  savePreviewB: $('save-preview-b'),
+  savePreviewLabelA: $('save-preview-label-a'),
+  savePreviewLabelB: $('save-preview-label-b'),
+  saveCompMeta: $('save-comp-meta'),
+  saveCompTitle: $('save-comp-title'),
+  saveCompNote: $('save-comp-note'),
+  exportIncludeLabels: $('export-include-labels'),
+  exportIncludeWeights: $('export-include-weights'),
+  saveCompExportBtn: $('save-comp-export-btn'),
+  saveCompCancel: $('save-comp-cancel'),
+  saveCompSubmit: $('save-comp-submit'),
 
   photoModal: $('photo-modal'),
   photoModalClose: $('photo-modal-close'),
@@ -279,7 +334,10 @@ function formatElapsedShort(msDiff) {
   const absDays = Math.round(Math.abs(msDiff) / MS_DAY);
   if (absDays === 0) return 'Day 1';
   if (absDays < 14) return `+${absDays}d`;
-  if (absDays < 60) return `+${Math.round(absDays / 7)} wk${Math.round(absDays / 7) === 1 ? '' : 's'}`;
+  if (absDays < 60) {
+    const w = Math.round(absDays / 7);
+    return `+${w} wk${w === 1 ? '' : 's'}`;
+  }
   const mos = (absDays / 30.4375).toFixed(1).replace(/\.0$/, '');
   return `+${mos} mo${mos === '1' ? '' : 's'}`;
 }
@@ -313,17 +371,30 @@ function getWeekStartLabel(ts) {
   return `Week of ${monday.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
 }
 
-// Toast notifications
+function downloadBlobLocally(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// Toast notifications (max 1 visible at a time so controls are never obscured)
 function showToast(message) {
+  els.toastContainer.innerHTML = '';
   const toast = document.createElement('div');
   toast.className = 'toast';
   toast.textContent = message;
   els.toastContainer.appendChild(toast);
   setTimeout(() => {
+    if (!toast.isConnected) return;
     toast.style.opacity = '0';
     toast.style.transition = 'opacity 200ms ease';
     setTimeout(() => toast.remove(), 220);
-  }, 3000);
+  }, 2600);
 }
 
 // Photo Accessors
@@ -361,14 +432,15 @@ function ensureValidSlots() {
   }
 }
 
-// Alignment Transforms
+// Alignment Transforms (Viewport-Invariant via contained image height hr)
 function getAlign(photo) {
   return photo?.align || { scale: 1, x: 0, y: 0, rotate: 0 };
 }
 
-function transformCss(align) {
-  const a = align || { scale: 1, x: 0, y: 0, rotate: 0 };
-  return `translate(${a.x.toFixed(2)}%, ${a.y.toFixed(2)}%) scale(${a.scale.toFixed(3)}) rotate(${a.rotate.toFixed(1)}deg)`;
+function getNaturalDims(photo, imgEl) {
+  const w = photo?.width || imgEl?.naturalWidth || 300;
+  const h = photo?.height || imgEl?.naturalHeight || 400;
+  return { w, h };
 }
 
 const alignSaveTimers = new Map();
@@ -379,22 +451,32 @@ function persistPhotoDebounced(photo) {
     photo.id,
     setTimeout(() => {
       savePhotoRecord(photo).catch(() => {});
-    }, 300)
+    }, 260)
   );
+}
+
+function applyTransformToElement(imgEl, containerEl, photo) {
+  if (!imgEl || !containerEl) return;
+  const vpW = containerEl.clientWidth;
+  const vpH = containerEl.clientHeight;
+  if (!vpW || !vpH || !photo) {
+    imgEl.style.transform = '';
+    return;
+  }
+  const { w, h } = getNaturalDims(photo, imgEl);
+  imgEl.style.transform = alignTransformCss(getAlign(photo), vpW, vpH, w, h);
 }
 
 function applyPhotoTransforms() {
   const photoA = getPhotoById(state.slotAId);
   const photoB = getPhotoById(state.slotBId);
-  const tA = transformCss(getAlign(photoA));
-  const tB = transformCss(getAlign(photoB));
 
-  els.imgA.style.transform = tA;
-  els.imgB.style.transform = tB;
-  els.sliderImgA.style.transform = tA;
-  els.sliderImgB.style.transform = tB;
-  els.overlayImgA.style.transform = tA;
-  els.overlayImgB.style.transform = tB;
+  applyTransformToElement(els.imgA, els.viewportA, photoA);
+  applyTransformToElement(els.imgB, els.viewportB, photoB);
+  applyTransformToElement(els.sliderImgA, els.sliderFrame, photoA);
+  applyTransformToElement(els.sliderImgB, els.sliderFrame, photoB);
+  applyTransformToElement(els.overlayImgA, els.overlayFrame, photoA);
+  applyTransformToElement(els.overlayImgB, els.overlayFrame, photoB);
 }
 
 function syncAlignControls() {
@@ -407,7 +489,380 @@ function syncAlignControls() {
   els.alignRotateVal.textContent = `${a.rotate.toFixed(1)}°`;
 }
 
+// =========================================================================
+// 3-Point Landmark Marking & Auto-Alignment
+// =========================================================================
+
+function getPhotoLandmarks(photo) {
+  if (!photo) return {};
+  if (!photo.landmarks || typeof photo.landmarks !== 'object') {
+    photo.landmarks = {};
+  }
+  return photo.landmarks;
+}
+
+function getMatchedLandmarkKeys(photoA, photoB) {
+  const lmA = photoA?.landmarks || {};
+  const lmB = photoB?.landmarks || {};
+  return LANDMARK_KEYS.filter((k) => lmA[k] && lmB[k]);
+}
+
+function computeNextMarkingStep() {
+  const photoA = getPhotoById(state.slotAId);
+  const photoB = getPhotoById(state.slotBId);
+  const lmA = photoA?.landmarks || {};
+  const lmB = photoB?.landmarks || {};
+
+  const missingA = LANDMARK_KEYS.find((k) => !lmA[k]);
+  if (missingA) {
+    return { slot: 'a', key: missingA, done: false };
+  }
+  const missingB = LANDMARK_KEYS.find((k) => !lmB[k]);
+  if (missingB) {
+    return { slot: 'b', key: missingB, done: false };
+  }
+  return { slot: null, key: state.activeLandmark, done: true };
+}
+
+function syncLandmarkDockUI() {
+  const photoA = getPhotoById(state.slotAId);
+  const photoB = getPhotoById(state.slotBId);
+  const lmA = photoA?.landmarks || {};
+  const lmB = photoB?.landmarks || {};
+  const matched = getMatchedLandmarkKeys(photoA, photoB);
+
+  // Update dock mode tabs
+  $$('[data-align-mode]', els.alignModeGroup).forEach((btn) =>
+    btn.classList.toggle('active', btn.dataset.alignMode === state.alignMode)
+  );
+  els.alignPointsPanel.hidden = state.alignMode !== 'points';
+  els.alignManualPanel.hidden = state.alignMode !== 'manual';
+
+  // Update control bar button active states
+  const isPointsOpen = state.alignOpen && state.alignMode === 'points';
+  const isManualOpen = state.alignOpen && state.alignMode === 'manual';
+  els.pointsToggleBtn.classList.toggle('active', isPointsOpen);
+  els.alignToggleBtn.classList.toggle('active', isManualOpen);
+
+  els.paneA.classList.toggle('align-active', isManualOpen);
+  els.paneB.classList.toggle('align-active', isManualOpen);
+  els.paneA.classList.toggle('marking-active', isPointsOpen);
+  els.paneB.classList.toggle('marking-active', isPointsOpen);
+
+  // Update each landmark chip status (A / B / ✓)
+  const statusEls = {
+    shoulder: els.lmStatusShoulder,
+    waist: els.lmStatusWaist,
+    hip: els.lmStatusHip,
+  };
+  for (const key of LANDMARK_KEYS) {
+    const hasA = Boolean(lmA[key]);
+    const hasB = Boolean(lmB[key]);
+    const chip = els.landmarkChips.querySelector(`[data-landmark="${key}"]`);
+    if (chip) {
+      chip.classList.toggle('active', state.activeLandmark === key);
+      chip.classList.toggle('both-set', hasA && hasB);
+    }
+    if (statusEls[key]) {
+      if (hasA && hasB) statusEls[key].textContent = '✓';
+      else if (hasA) statusEls[key].textContent = 'A';
+      else if (hasB) statusEls[key].textContent = 'B';
+      else statusEls[key].textContent = '';
+    }
+  }
+
+  // Prompt text & pane highlight (kept concise so Align Dock never jumps in height on mobile)
+  const step = computeNextMarkingStep();
+  if (state.alignMode === 'manual') {
+    els.landmarkPrompt.textContent = 'Manual';
+    els.paneA.classList.remove('marking-target');
+    els.paneB.classList.remove('marking-target');
+  } else if (!photoA || !photoB || photoA.id === photoB.id) {
+    els.landmarkPrompt.textContent = 'Pick 2 photos';
+    els.paneA.classList.remove('marking-target');
+    els.paneB.classList.remove('marking-target');
+  } else if (step.done) {
+    els.landmarkPrompt.textContent = 'Matched · Drag pins';
+    els.paneA.classList.remove('marking-target');
+    els.paneB.classList.remove('marking-target');
+  } else {
+    const label = LANDMARK_META[state.activeLandmark]?.label || 'Point';
+    const targetSlot = !lmA[state.activeLandmark]
+      ? 'A'
+      : !lmB[state.activeLandmark]
+        ? 'B'
+        : state.markingNextSlot.toUpperCase();
+    const totalMarked =
+      LANDMARK_KEYS.filter((k) => lmA[k]).length + LANDMARK_KEYS.filter((k) => lmB[k]).length;
+    els.landmarkPrompt.textContent =
+      window.innerWidth <= 520
+        ? `${totalMarked}/6 · ${label} (${targetSlot})`
+        : `${totalMarked}/6 · Tap ${label} on ${targetSlot}`;
+    els.paneA.classList.toggle('marking-target', isPointsOpen && targetSlot === 'A');
+    els.paneB.classList.toggle('marking-target', isPointsOpen && targetSlot === 'B');
+  }
+
+  // Buttons
+  const hasAnyA = LANDMARK_KEYS.some((k) => Boolean(lmA[k]));
+  const hasAnyB = LANDMARK_KEYS.some((k) => Boolean(lmB[k]));
+  els.clearPointsABtn.disabled = !hasAnyA;
+  els.clearPointsBBtn.disabled = !hasAnyB;
+  els.runAutoAlignBtn.disabled = matched.length < 2 || !photoA || !photoB || photoA.id === photoB.id;
+  els.runAutoAlignBtn.textContent =
+    matched.length >= 2 ? `Auto-Align (${matched.length} pts)` : 'Auto-Align Pair';
+}
+
+function renderLandmarkLayer(layerEl, viewportEl, imgEl, photo, slot) {
+  const show = state.alignOpen && state.alignMode === 'points' && state.mode === 'side' && Boolean(photo);
+  layerEl.hidden = !show;
+  if (!show) {
+    layerEl.innerHTML = '';
+    return;
+  }
+
+  const vpW = viewportEl.clientWidth;
+  const vpH = viewportEl.clientHeight;
+  if (!vpW || !vpH) return;
+
+  const { w: natW, h: natH } = getNaturalDims(photo, imgEl);
+  const lm = photo.landmarks || {};
+  const align = getAlign(photo);
+
+  const projected = [];
+  for (const key of LANDMARK_KEYS) {
+    if (!lm[key]) continue;
+    const pt = imagePointToViewport(lm[key], align, vpW, vpH, natW, natH);
+    projected.push({ key, ...pt });
+  }
+
+  const frag = document.createDocumentFragment();
+
+  // Connecting vertical axis spine between placed landmarks
+  if (projected.length >= 2) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'landmark-axis-svg');
+    svg.setAttribute('viewBox', `0 0 ${vpW} ${vpH}`);
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', projected.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', 'rgba(243, 241, 236, 0.55)');
+    poly.setAttribute('stroke-width', '1.5');
+    poly.setAttribute('stroke-dasharray', '4 4');
+    svg.appendChild(poly);
+    frag.appendChild(svg);
+  }
+
+  for (const p of projected) {
+    const flipLeft = p.x > vpW * 0.72;
+    const pin = document.createElement('div');
+    pin.className = `landmark-pin pin-${p.key}${state.activeLandmark === p.key ? ' active-pin' : ''}${flipLeft ? ' flip-left' : ''}`;
+    pin.dataset.landmark = p.key;
+    pin.dataset.slot = slot;
+    pin.style.left = `${p.x.toFixed(1)}px`;
+    pin.style.top = `${p.y.toFixed(1)}px`;
+    pin.title = `${LANDMARK_META[p.key].label} — drag to fine-tune`;
+
+    const reticle = document.createElement('div');
+    reticle.className = 'landmark-reticle';
+
+    const tag = document.createElement('span');
+    tag.className = 'landmark-pin-tag';
+    tag.textContent = LANDMARK_META[p.key].short;
+
+    pin.appendChild(reticle);
+    pin.appendChild(tag);
+
+    // Drag to fine-tune pin smoothly
+    pin.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      pin.setPointerCapture(e.pointerId);
+      state.activeLandmark = p.key;
+      syncLandmarkDockUI();
+
+      const updatePinPos = (ev) => {
+        const rect = viewportEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const px = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+        const py = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+        const dims = getNaturalDims(photo, imgEl);
+        const imgPt = viewportPointToImage(px, py, getAlign(photo), rect.width, rect.height, dims.w, dims.h);
+        getPhotoLandmarks(photo)[p.key] = imgPt;
+        persistPhotoDebounced(photo);
+        renderLandmarks();
+      };
+
+      const onUp = () => {
+        pin.removeEventListener('pointermove', updatePinPos);
+        pin.removeEventListener('pointerup', onUp);
+        pin.removeEventListener('pointercancel', onUp);
+      };
+
+      pin.addEventListener('pointermove', updatePinPos);
+      pin.addEventListener('pointerup', onUp);
+      pin.addEventListener('pointercancel', onUp);
+    });
+
+    frag.appendChild(pin);
+  }
+
+  layerEl.innerHTML = '';
+  layerEl.appendChild(frag);
+}
+
+function renderLandmarks() {
+  const photoA = getPhotoById(state.slotAId);
+  const photoB = getPhotoById(state.slotBId);
+  renderLandmarkLayer(els.landmarksA, els.viewportA, els.imgA, photoA, 'a');
+  renderLandmarkLayer(els.landmarksB, els.viewportB, els.imgB, photoB, 'b');
+  syncLandmarkDockUI();
+}
+
+function openAlignDock(alignMode) {
+  if (state.mode === 'strip') {
+    setMode('side');
+  }
+  if (alignMode === 'points' && state.mode !== 'side') {
+    setMode('side');
+  }
+
+  // Toggle off if clicking the same active mode button
+  if (state.alignOpen && state.alignMode === alignMode) {
+    closeAlignDock();
+    return;
+  }
+
+  state.alignOpen = true;
+  state.alignMode = alignMode;
+  document.body.classList.add('align-dock-open');
+  els.alignDock.hidden = false;
+
+  if (alignMode === 'points') {
+    const next = computeNextMarkingStep();
+    if (!next.done) {
+      state.activeLandmark = next.key;
+      state.markingNextSlot = next.slot;
+    }
+  }
+
+  requestAnimationFrame(() => {
+    applyPhotoTransforms();
+    syncAlignControls();
+    renderLandmarks();
+  });
+}
+
+function closeAlignDock() {
+  state.alignOpen = false;
+  document.body.classList.remove('align-dock-open');
+  els.alignDock.hidden = true;
+  els.pointsToggleBtn.classList.remove('active');
+  els.alignToggleBtn.classList.remove('active');
+  els.paneA.classList.remove('align-active', 'marking-active', 'marking-target');
+  els.paneB.classList.remove('align-active', 'marking-active', 'marking-target');
+  els.landmarksA.hidden = true;
+  els.landmarksB.hidden = true;
+  requestAnimationFrame(() => applyPhotoTransforms());
+}
+
+function runAutoAlign({ autoTriggered = false } = {}) {
+  const photoA = getPhotoById(state.slotAId);
+  const photoB = getPhotoById(state.slotBId);
+  if (!photoA || !photoB || photoA.id === photoB.id) {
+    showToast('Select two different photos to auto-align.');
+    return;
+  }
+
+  const vpW = els.viewportA.clientWidth || els.sliderFrame.clientWidth || 360;
+  const vpH = els.viewportA.clientHeight || els.sliderFrame.clientHeight || 480;
+  const dimsA = getNaturalDims(photoA, els.imgA);
+  const dimsB = getNaturalDims(photoB, els.imgB);
+  photoA.width = photoA.width || dimsA.w;
+  photoA.height = photoA.height || dimsA.h;
+  photoB.width = photoB.width || dimsB.w;
+  photoB.height = photoB.height || dimsB.h;
+
+  const result = computeAutoAlignment(photoA, photoB, vpW, vpH);
+  if (!result) {
+    showToast('Mark at least 2 matching points (e.g. Shoulder & Waist) on both A and B.');
+    return;
+  }
+
+  photoA.align = result.alignA;
+  photoB.align = result.alignB;
+
+  if (state.settings.storageMode === 'vault') {
+    savePhotoRecord(photoA).catch(() => {});
+    savePhotoRecord(photoB).catch(() => {});
+  }
+
+  if (typeof result.guideShoulderY === 'number') {
+    state.settings.guideShoulderY = result.guideShoulderY;
+    saveSetting('guideShoulderY', result.guideShoulderY);
+  }
+  if (typeof result.guideWaistY === 'number') {
+    state.settings.guideWaistY = result.guideWaistY;
+    saveSetting('guideWaistY', result.guideWaistY);
+  }
+
+  applyPhotoTransforms();
+  applyGuides();
+  syncAlignControls();
+  renderLandmarks();
+
+  const names = result.matchedKeys.map((k) => LANDMARK_META[k].label).join(', ');
+  showToast(
+    autoTriggered
+      ? `Auto-aligned to ${names}`
+      : `Aligned pair using ${names}`
+  );
+}
+
+function attachLandmarkPlacementHandler(viewportEl, imgEl, slot) {
+  viewportEl.addEventListener('pointerdown', (e) => {
+    if (!state.alignOpen || state.alignMode !== 'points' || state.mode !== 'side') return;
+    if (e.target.closest('button, input, .landmark-pin, .guide-line-h')) return;
+
+    const photo = getPhotoById(slot === 'a' ? state.slotAId : state.slotBId);
+    if (!photo) return;
+
+    const rect = viewportEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const px = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    const dims = getNaturalDims(photo, imgEl);
+    const imgPt = viewportPointToImage(px, py, getAlign(photo), rect.width, rect.height, dims.w, dims.h);
+
+    const photoA = getPhotoById(state.slotAId);
+    const photoB = getPhotoById(state.slotBId);
+    const wasCompleteBefore = getMatchedLandmarkKeys(photoA, photoB).length === 3;
+
+    const key = state.activeLandmark;
+    getPhotoLandmarks(photo)[key] = imgPt;
+    if (state.settings.storageMode === 'vault') {
+      savePhotoRecord(photo).catch(() => {});
+    }
+
+    // Advance intelligently to the next unmarked landmark
+    const next = computeNextMarkingStep();
+    if (!next.done) {
+      state.activeLandmark = next.key;
+      state.markingNextSlot = next.slot;
+    }
+
+    renderLandmarks();
+
+    // Auto-align immediately once all 3 matching landmarks are placed on both photos!
+    const isCompleteNow = getMatchedLandmarkKeys(photoA, photoB).length === 3;
+    if (!wasCompleteBefore && isCompleteNow && photoA && photoB && photoA.id !== photoB.id) {
+      runAutoAlign({ autoTriggered: true });
+    }
+  });
+}
+
+// =========================================================================
 // Reference Guides
+// =========================================================================
 function applyGuides() {
   const visible = Boolean(state.settings.guidesVisible);
   els.guidesToggleBtn.classList.toggle('active', visible);
@@ -422,7 +877,9 @@ function applyGuides() {
   });
 }
 
+// =========================================================================
 // Theme & Settings Application
+// =========================================================================
 function applyTheme() {
   const theme = state.settings.theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', theme);
@@ -450,15 +907,17 @@ function updateNetworkBadge() {
 
 async function refreshStorageMeter() {
   const count = state.photos.length;
+  const savedCnt = state.comparisons.length;
+  const compNote = savedCnt > 0 ? ` · ${savedCnt} saved` : '';
   const totalPhotoBytes = state.photos.reduce((acc, p) => acc + (p.blob?.size || 0), 0);
   if (state.settings.storageMode === 'ephemeral') {
-    els.storageMeter.textContent = `Session memory only · ${count} photo${count === 1 ? '' : 's'} (${formatBytes(totalPhotoBytes)}) · Nothing saved on disk`;
+    els.storageMeter.textContent = `Session memory only · ${count} photo${count === 1 ? '' : 's'}${compNote} (${formatBytes(totalPhotoBytes)}) · Nothing saved on disk`;
     return;
   }
   const info = await getStorageInfo();
   const usedStr = info.usage !== null ? formatBytes(info.usage) : formatBytes(totalPhotoBytes);
   const persistNote = info.persisted ? ' · Persistent' : '';
-  els.storageMeter.textContent = `${usedStr} on this device · ${count} photo${count === 1 ? '' : 's'}${persistNote}`;
+  els.storageMeter.textContent = `${usedStr} on this device · ${count} photo${count === 1 ? '' : 's'}${compNote}${persistNote}`;
 }
 
 function applySettingsUI() {
@@ -495,7 +954,9 @@ function setPrivacyBlur(blurred) {
   if (state.privacyBlurred) stopBlink();
 }
 
+// =========================================================================
 // Comparison Modes
+// =========================================================================
 function setMode(mode) {
   if (!['side', 'slider', 'overlay', 'strip'].includes(mode)) return;
   state.mode = mode;
@@ -513,17 +974,23 @@ function setMode(mode) {
   els.stageStrip.hidden = mode !== 'strip';
   els.filmstripBar.hidden = mode === 'strip';
   els.presetBar.hidden = mode === 'strip';
+  els.saveCompBtn.hidden = mode === 'strip';
+  els.pointsToggleBtn.hidden = mode === 'strip';
   els.alignToggleBtn.hidden = mode === 'strip';
   els.guidesToggleBtn.hidden = mode === 'strip';
 
   if (mode === 'strip') {
-    state.alignOpen = false;
-    els.alignDock.hidden = true;
-    els.alignToggleBtn.classList.remove('active');
+    closeAlignDock();
     renderStrip();
   } else {
+    if (mode !== 'side' && state.alignOpen && state.alignMode === 'points') {
+      state.alignMode = 'manual';
+    }
     els.alignDock.hidden = !state.alignOpen;
-    applyPhotoTransforms();
+    requestAnimationFrame(() => {
+      applyPhotoTransforms();
+      renderLandmarks();
+    });
   }
 }
 
@@ -580,6 +1047,17 @@ function renderPoseFilters() {
   });
 }
 
+function renderSavedCountBadge() {
+  const n = state.comparisons.length;
+  els.savedCount.hidden = n === 0;
+  els.savedCount.textContent = String(n);
+
+  const photosTab = els.drawerTabs.querySelector('[data-drawer-tab="photos"]');
+  const savedTab = els.drawerTabs.querySelector('[data-drawer-tab="saved"]');
+  if (photosTab) photosTab.textContent = `Photos (${state.photos.length})`;
+  if (savedTab) savedTab.textContent = n > 0 ? `Saved (${n})` : 'Saved';
+}
+
 // Render Main Comparison Stage
 function bindImageElement(imgEl, fallbackEl, photo) {
   if (!photo) {
@@ -597,10 +1075,31 @@ function bindImageElement(imgEl, fallbackEl, photo) {
   imgEl.onload = () => {
     imgEl.hidden = false;
     if (fallbackEl) fallbackEl.hidden = true;
+    if (!photo.width && imgEl.naturalWidth) {
+      photo.width = imgEl.naturalWidth;
+      photo.height = imgEl.naturalHeight;
+    }
+    applyPhotoTransforms();
+    if (state.alignOpen && state.alignMode === 'points') {
+      renderLandmarks();
+    }
   };
   if (imgEl.src !== fullUrl) {
     imgEl.src = fullUrl;
   }
+}
+
+function computeDeltaSummary(photoA, photoB) {
+  if (!photoA || !photoB) return { daysText: '—', weightText: '', weightDiff: null };
+  const daysText = formatElapsed(photoB.takenAt - photoA.takenAt);
+  let weightText = '';
+  let weightDiff = null;
+  if (typeof photoA.weight === 'number' && typeof photoB.weight === 'number') {
+    weightDiff = photoB.weight - photoA.weight;
+    const sign = weightDiff > 0 ? '+' : '';
+    weightText = `${sign}${weightDiff.toFixed(1)} ${state.settings.weightUnit}`;
+  }
+  return { daysText, weightText, weightDiff };
 }
 
 function renderStage() {
@@ -611,6 +1110,7 @@ function renderStage() {
   els.mobileModeBar.classList.toggle('visible', hasPhotos);
   els.libraryCount.hidden = !hasPhotos;
   els.libraryCount.textContent = String(state.photos.length);
+  renderSavedCountBadge();
 
   if (!hasPhotos) return;
 
@@ -624,15 +1124,12 @@ function renderStage() {
   const idxA = photoA ? list.findIndex((p) => p.id === photoA.id) : -1;
   const idxB = photoB ? list.findIndex((p) => p.id === photoB.id) : -1;
 
-  // Bind all stage images
   bindImageElement(els.imgA, els.fallbackA, photoA);
   bindImageElement(els.imgB, els.fallbackB, photoB);
   bindImageElement(els.sliderImgA, null, photoA);
   bindImageElement(els.sliderImgB, null, photoB);
   bindImageElement(els.overlayImgA, null, photoA);
   bindImageElement(els.overlayImgB, null, photoB);
-
-  applyPhotoTransforms();
 
   // Labels & metadata pills
   const dA = photoA ? formatShortDate(photoA.takenAt) : '—';
@@ -680,27 +1177,20 @@ function renderStage() {
   els.nextB.disabled = idxB < 0 || idxB >= list.length - 1;
 
   // Elapsed time & weight delta readout
-  if (photoA && photoB) {
-    els.deltaDays.textContent = formatElapsed(photoB.takenAt - photoA.takenAt);
-    if (typeof photoA.weight === 'number' && typeof photoB.weight === 'number') {
-      const diff = photoB.weight - photoA.weight;
-      const sign = diff > 0 ? '+' : '';
-      els.deltaWeight.textContent = `${sign}${diff.toFixed(1)} ${wUnit}`;
-      els.deltaWeight.classList.toggle('positive', diff > 0);
-      els.deltaWeight.hidden = false;
-    } else {
-      els.deltaWeight.hidden = true;
-    }
+  const delta = computeDeltaSummary(photoA, photoB);
+  els.deltaDays.textContent =
+    window.innerWidth <= 860 ? delta.daysText.replace(' apart', '') : delta.daysText;
+  if (delta.weightText) {
+    els.deltaWeight.textContent = delta.weightText;
+    els.deltaWeight.classList.toggle('positive', delta.weightDiff > 0);
+    els.deltaWeight.hidden = false;
   } else {
-    els.deltaDays.textContent = '—';
     els.deltaWeight.hidden = true;
   }
 
   // Active slot highlight
   els.paneA.classList.toggle('selected-slot', state.activePickerSlot === 'a');
   els.paneB.classList.toggle('selected-slot', state.activePickerSlot === 'b');
-  els.paneA.classList.toggle('align-active', state.alignOpen);
-  els.paneB.classList.toggle('align-active', state.alignOpen);
 
   // Preset highlights
   $$('[data-preset]', els.presetBar).forEach((btn) =>
@@ -710,6 +1200,11 @@ function renderStage() {
   syncAlignControls();
   renderFilmstrip(list);
   if (state.mode === 'strip') renderStrip();
+
+  requestAnimationFrame(() => {
+    applyPhotoTransforms();
+    renderLandmarks();
+  });
 }
 
 // Filmstrip Renderer
@@ -805,8 +1300,8 @@ function pickStripMilestones(list) {
   const keys = Array.from(buckets.keys());
   return keys.map((key, idx) => {
     const group = buckets.get(key);
-    if (idx === 0) return group[0]; // Earliest milestone anchors Day 1
-    if (idx === keys.length - 1) return group[group.length - 1]; // Latest anchors Today
+    if (idx === 0) return group[0];
+    if (idx === keys.length - 1) return group[group.length - 1];
     return group[Math.floor(group.length / 2)];
   });
 }
@@ -815,7 +1310,6 @@ function renderStrip() {
   const list = getFilteredPhotos();
   const milestones = pickStripMilestones(list);
 
-  // Responsive column cap on mobile
   const effectiveCols = window.innerWidth < 680 ? Math.min(state.stripCols, 3) : state.stripCols;
   els.stripGrid.style.setProperty('--strip-cols', String(effectiveCols));
 
@@ -944,7 +1438,6 @@ function applyPreset(preset) {
   }
 
   const days = Number(preset);
-  // Anchor B on current B (or latest if B is currently the very first photo)
   let anchorB = getPhotoById(state.slotBId);
   if (!anchorB || anchorB.id === list[0].id || !list.some((p) => p.id === anchorB.id)) {
     anchorB = list[list.length - 1];
@@ -957,7 +1450,6 @@ function applyPreset(preset) {
 
   for (const candidate of list) {
     if (candidate.id === anchorB.id) continue;
-    // Prefer photos taken before anchorB
     const isAfter = candidate.takenAt > anchorB.takenAt;
     const dist = Math.abs(candidate.takenAt - targetTs) + (isAfter ? MS_DAY * 365 : 0);
     if (dist < bestDiff) {
@@ -997,7 +1489,178 @@ function swapSlots() {
   renderStage();
 }
 
+// =========================================================================
+// Save Comparisons & Local PNG Export
+// =========================================================================
+function suggestComparisonTitle(photoA, photoB) {
+  const dA = formatCompactDate(photoA.takenAt);
+  const dB = formatCompactDate(photoB.takenAt);
+  const delta = computeDeltaSummary(photoA, photoB);
+  const parts = [`${dA} → ${dB}`];
+  const extras = [];
+  if (delta.daysText && delta.daysText !== 'Same day') {
+    extras.push(delta.daysText.replace(' apart', ''));
+  }
+  if (delta.weightText) extras.push(delta.weightText);
+  if (extras.length) parts.push(`(${extras.join(' · ')})`);
+  return parts.join(' ');
+}
+
+function openSaveComparisonModal() {
+  const photoA = getPhotoById(state.slotAId);
+  const photoB = getPhotoById(state.slotBId);
+  if (!photoA || !photoB) {
+    showToast('Select two photos first to save a comparison.');
+    return;
+  }
+
+  closeModals(true);
+
+  const urlA = getUrls(photoA).fullUrl || getUrls(photoA).thumbUrl;
+  const urlB = getUrls(photoB).fullUrl || getUrls(photoB).thumbUrl;
+  els.savePreviewA.src = urlA;
+  els.savePreviewB.src = urlB;
+  els.savePreviewLabelA.textContent = `A · ${formatCompactDate(photoA.takenAt)}`;
+  els.savePreviewLabelB.textContent = `B · ${formatCompactDate(photoB.takenAt)}`;
+
+  const delta = computeDeltaSummary(photoA, photoB);
+  const modeLabel =
+    state.mode === 'side' ? 'Side-by-Side' : state.mode === 'slider' ? `Slider (${Math.round(state.sliderPos)}%)` : `Overlay (${state.overlayOpacity}%)`;
+  els.saveCompMeta.textContent = [
+    modeLabel,
+    delta.daysText,
+    delta.weightText,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  els.saveCompTitle.value = suggestComparisonTitle(photoA, photoB);
+  els.saveCompNote.value = '';
+  els.exportIncludeWeights.checked =
+    typeof photoA.weight === 'number' || typeof photoB.weight === 'number';
+
+  els.backdrop.hidden = false;
+  els.saveCompModal.hidden = false;
+
+  requestAnimationFrame(() => {
+    applyTransformToElement(els.savePreviewA, els.savePreviewA.parentElement, photoA);
+    applyTransformToElement(els.savePreviewB, els.savePreviewB.parentElement, photoB);
+  });
+}
+
+async function handleExportComparisonPng({
+  photoA,
+  photoB,
+  alignA,
+  alignB,
+  title,
+  includeLabels = true,
+  includeWeights = true,
+  buttonEl = null,
+}) {
+  if (!photoA || !photoB) {
+    showToast('Both photos are required to export an image.');
+    return;
+  }
+  const origText = buttonEl ? buttonEl.textContent : '';
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = 'Rendering PNG...';
+  }
+  try {
+    const delta = computeDeltaSummary(photoA, photoB);
+    const wUnit = state.settings.weightUnit;
+    const weightA = typeof photoA.weight === 'number' ? `${photoA.weight} ${wUnit}` : '';
+    const weightB = typeof photoB.weight === 'number' ? `${photoB.weight} ${wUnit}` : '';
+    const deltaText = [delta.daysText, includeWeights ? delta.weightText : '']
+      .filter(Boolean)
+      .join('  ·  ');
+
+    const pngBlob = await renderComparisonPng({
+      photoA,
+      photoB,
+      alignA: alignA || getAlign(photoA),
+      alignB: alignB || getAlign(photoB),
+      title,
+      deltaText,
+      dateA: formatShortDate(photoA.takenAt),
+      dateB: formatShortDate(photoB.takenAt),
+      weightA,
+      weightB,
+      includeLabels,
+      includeWeights,
+    });
+
+    const slug = (title || 'comparison')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 42);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadBlobLocally(pngBlob, `baseline-${slug || 'compare'}-${stamp}.png`);
+    showToast('Exported aligned PNG locally to Files.');
+  } catch (err) {
+    showToast(err.message || 'Could not render comparison PNG.');
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = origText;
+    }
+  }
+}
+
+function loadSavedComparison(comp) {
+  const photoA = getPhotoById(comp.slotAId);
+  const photoB = getPhotoById(comp.slotBId);
+  if (!photoA || !photoB) {
+    showToast('One of the photos in this saved comparison was deleted.');
+    return;
+  }
+
+  state.poseFilter = 'all';
+  if (comp.poseFilter && comp.poseFilter !== 'all') {
+    if (photoA.pose === comp.poseFilter && photoB.pose === comp.poseFilter) {
+      state.poseFilter = comp.poseFilter;
+    }
+  }
+
+  state.slotAId = comp.slotAId;
+  state.slotBId = comp.slotBId;
+  state.activePreset = null;
+
+  if (comp.alignA) {
+    photoA.align = { ...comp.alignA };
+    if (state.settings.storageMode === 'vault') savePhotoRecord(photoA).catch(() => {});
+  }
+  if (comp.alignB) {
+    photoB.align = { ...comp.alignB };
+    if (state.settings.storageMode === 'vault') savePhotoRecord(photoB).catch(() => {});
+  }
+
+  if (typeof comp.sliderPos === 'number') setSliderPosition(comp.sliderPos);
+  if (typeof comp.sliderHorizontal === 'boolean') {
+    state.sliderHorizontal = comp.sliderHorizontal;
+    els.sliderFrame.classList.toggle('horizontal', state.sliderHorizontal);
+    els.sliderOrientBtn.textContent = state.sliderHorizontal ? 'Vertical Split' : 'Horizontal Split';
+  }
+  if (typeof comp.overlayOpacity === 'number') setOverlayOpacity(comp.overlayOpacity);
+
+  if (typeof comp.guidesVisible === 'boolean') {
+    state.settings.guidesVisible = comp.guidesVisible;
+    if (typeof comp.guideShoulderY === 'number') state.settings.guideShoulderY = comp.guideShoulderY;
+    if (typeof comp.guideWaistY === 'number') state.settings.guideWaistY = comp.guideWaistY;
+    applyGuides();
+  }
+
+  closeModals(true);
+  setMode(['side', 'slider', 'overlay'].includes(comp.mode) ? comp.mode : 'side');
+  renderStage();
+  showToast(`Loaded: ${comp.title}`);
+}
+
+// =========================================================================
 // Photo Import Pipeline (100% Local)
+// =========================================================================
 async function importFiles(fileList) {
   const files = Array.from(fileList || []).filter((f) => {
     if (!f) return false;
@@ -1044,6 +1707,7 @@ async function importFiles(fileList) {
       waist: null,
       note: '',
       align: { scale: 1, x: 0, y: 0, rotate: 0 },
+      landmarks: {},
       fingerprint: meta.fingerprint,
       blob: processed.blob,
       thumbBlob: processed.thumbBlob,
@@ -1063,7 +1727,6 @@ async function importFiles(fileList) {
   }
 
   if (added > 0) {
-    // Auto-select earliest vs latest on first import, or advance B to latest newly imported
     const sorted = getFilteredPhotos();
     if (sorted.length === added && sorted.length >= 2) {
       state.slotAId = sorted[0].id;
@@ -1078,7 +1741,7 @@ async function importFiles(fileList) {
   }
 
   renderStage();
-  if (!els.libraryDrawer.hidden) renderLibrary();
+  if (!els.libraryDrawer.hidden) renderDrawer();
 
   if (added > 0) {
     const parts = [`Added ${added} photo${added === 1 ? '' : 's'}`];
@@ -1094,12 +1757,15 @@ async function importFiles(fileList) {
   }
 }
 
-// Library Drawer
-function openLibrary() {
+// =========================================================================
+// Library & Saved Comparisons Drawer
+// =========================================================================
+function openDrawer(tab = 'photos') {
   closeModals(false);
+  state.drawerTab = tab;
   els.backdrop.hidden = false;
   els.libraryDrawer.hidden = false;
-  renderLibrary();
+  renderDrawer();
 }
 
 function closeLibrary() {
@@ -1108,13 +1774,32 @@ function closeLibrary() {
   state.selectedIds.clear();
   els.libraryBatchBar.hidden = true;
   els.librarySelectBtn.textContent = 'Select';
-  if (els.photoModal.hidden && els.settingsModal.hidden) {
+  if (els.photoModal.hidden && els.settingsModal.hidden && els.saveCompModal.hidden) {
     els.backdrop.hidden = true;
   }
 }
 
+function renderDrawer() {
+  renderSavedCountBadge();
+  $$('[data-drawer-tab]', els.drawerTabs).forEach((b) =>
+    b.classList.toggle('active', b.dataset.drawerTab === state.drawerTab)
+  );
+
+  const isPhotos = state.drawerTab === 'photos';
+  els.libraryPhotosToolbar.hidden = !isPhotos;
+  els.libraryBatchBar.hidden = !isPhotos || !state.librarySelectMode;
+  els.libraryContent.hidden = !isPhotos;
+  els.savedContent.hidden = isPhotos;
+
+  if (isPhotos) {
+    renderLibrary();
+  } else {
+    renderSavedComparisons();
+  }
+}
+
 function renderLibrary() {
-  const all = getSortedAll().reverse(); // Newest first in library
+  const all = getSortedAll().reverse();
   $$('[data-groupby]', els.libraryGroupBy).forEach((b) =>
     b.classList.toggle('active', b.dataset.groupby === state.libraryGroupBy)
   );
@@ -1205,7 +1890,170 @@ function renderLibrary() {
   els.libraryContent.appendChild(frag);
 }
 
+function renderSavedComparisons() {
+  const sorted = [...state.comparisons].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  if (sorted.length === 0) {
+    els.savedContent.innerHTML = '';
+    const empty = document.createElement('div');
+    empty.className = 'saved-empty';
+    empty.innerHTML = `
+      <strong>No saved comparisons yet</strong>
+      <p>Line up any two photos, tap <strong>Save</strong> in the toolbar, and revisit your favorite milestones anytime in one tap.</p>
+    `;
+    if (state.photos.length >= 2) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-primary';
+      btn.textContent = 'Save Current Comparison';
+      btn.addEventListener('click', openSaveComparisonModal);
+      empty.appendChild(btn);
+    }
+    els.savedContent.appendChild(empty);
+    return;
+  }
+
+  const listEl = document.createElement('div');
+  listEl.className = 'saved-list';
+
+  for (const comp of sorted) {
+    const photoA = getPhotoById(comp.slotAId);
+    const photoB = getPhotoById(comp.slotBId);
+    const missing = !photoA || !photoB;
+
+    const card = document.createElement('article');
+    card.className = 'saved-card';
+
+    const thumbs = document.createElement('div');
+    thumbs.className = 'saved-card-thumbs';
+    if (!missing) {
+      thumbs.addEventListener('click', () => loadSavedComparison(comp));
+    }
+
+    const boxA = document.createElement('div');
+    boxA.className = 'saved-thumb-box';
+    if (photoA) {
+      const imgA = document.createElement('img');
+      imgA.src = getUrls(photoA).thumbUrl;
+      imgA.alt = 'Before';
+      imgA.loading = 'lazy';
+      boxA.appendChild(imgA);
+    }
+    const tagA = document.createElement('span');
+    tagA.className = 'saved-thumb-tag tabular';
+    tagA.textContent = photoA ? `A · ${formatCompactDate(photoA.takenAt)}` : 'A · Removed';
+    boxA.appendChild(tagA);
+
+    const boxB = document.createElement('div');
+    boxB.className = 'saved-thumb-box';
+    if (photoB) {
+      const imgB = document.createElement('img');
+      imgB.src = getUrls(photoB).thumbUrl;
+      imgB.alt = 'After';
+      imgB.loading = 'lazy';
+      boxB.appendChild(imgB);
+    }
+    const tagB = document.createElement('span');
+    tagB.className = 'saved-thumb-tag tabular';
+    tagB.textContent = photoB ? `B · ${formatCompactDate(photoB.takenAt)}` : 'B · Removed';
+    boxB.appendChild(tagB);
+
+    thumbs.appendChild(boxA);
+    thumbs.appendChild(boxB);
+
+    const body = document.createElement('div');
+    body.className = 'saved-card-body';
+
+    const header = document.createElement('div');
+    header.className = 'saved-card-header';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'saved-card-title';
+    titleEl.textContent = comp.title;
+    const modeChip = document.createElement('span');
+    modeChip.className = 'saved-mode-chip';
+    modeChip.textContent = comp.mode === 'side' ? 'Side' : comp.mode;
+    header.appendChild(titleEl);
+    header.appendChild(modeChip);
+
+    const meta = document.createElement('div');
+    meta.className = 'saved-card-meta tabular';
+    const parts = [];
+    if (comp.deltaLabel) parts.push(comp.deltaLabel);
+    if (comp.weightDelta) parts.push(comp.weightDelta);
+    parts.push(`Saved ${formatCompactDate(comp.createdAt)}`);
+    meta.textContent = parts.join(' · ');
+
+    body.appendChild(header);
+    body.appendChild(meta);
+
+    if (comp.note) {
+      const noteEl = document.createElement('div');
+      noteEl.className = 'saved-card-note';
+      noteEl.textContent = comp.note;
+      body.appendChild(noteEl);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'saved-card-actions';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn-primary';
+    openBtn.style.cssText = 'flex:1;height:30px;font-size:12px;';
+    openBtn.textContent = missing ? 'Photo Removed' : 'Open';
+    openBtn.disabled = missing;
+    openBtn.addEventListener('click', () => loadSavedComparison(comp));
+
+    const pngBtn = document.createElement('button');
+    pngBtn.type = 'button';
+    pngBtn.className = 'btn-secondary';
+    pngBtn.style.cssText = 'height:30px;font-size:12px;';
+    pngBtn.textContent = 'PNG';
+    pngBtn.disabled = missing;
+    pngBtn.addEventListener('click', () =>
+      handleExportComparisonPng({
+        photoA,
+        photoB,
+        alignA: comp.alignA,
+        alignB: comp.alignB,
+        title: comp.title,
+        includeLabels: true,
+        includeWeights: true,
+        buttonEl: pngBtn,
+      })
+    );
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn-danger';
+    delBtn.style.cssText = 'height:30px;font-size:12px;padding:0 10px;';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async () => {
+      if (state.settings.storageMode === 'vault') {
+        await deleteComparisonRecord(comp.id);
+      }
+      state.comparisons = state.comparisons.filter((c) => c.id !== comp.id);
+      renderDrawer();
+      showToast('Saved comparison deleted.');
+    });
+
+    actions.appendChild(openBtn);
+    actions.appendChild(pngBtn);
+    actions.appendChild(delBtn);
+    body.appendChild(actions);
+
+    card.appendChild(thumbs);
+    card.appendChild(body);
+    listEl.appendChild(card);
+  }
+
+  els.savedContent.innerHTML = '';
+  els.savedContent.appendChild(listEl);
+}
+
+// =========================================================================
 // Photo Details / Edit Modal
+// =========================================================================
 function openPhotoModal(id) {
   const photo = getPhotoById(id);
   if (!photo) return;
@@ -1223,7 +2071,9 @@ function openPhotoModal(id) {
     manual: 'Custom date',
   };
   const dimText = photo.width && photo.height ? ` · ${photo.width}×${photo.height}` : '';
-  els.editSubmeta.textContent = `${sourceMap[photo.dateSource] || 'Local file'} · ${formatBytes(photo.fileSize)}${dimText}`;
+  const lmCount = LANDMARK_KEYS.filter((k) => photo.landmarks?.[k]).length;
+  const lmText = lmCount > 0 ? ` · ${lmCount}/3 align pts` : '';
+  els.editSubmeta.textContent = `${sourceMap[photo.dateSource] || 'Local file'} · ${formatBytes(photo.fileSize)}${dimText}${lmText}`;
 
   els.editDate.value = toDatetimeLocalValue(photo.takenAt);
   els.editWeight.value = typeof photo.weight === 'number' ? String(photo.weight) : '';
@@ -1235,6 +2085,7 @@ function openPhotoModal(id) {
   );
 
   els.settingsModal.hidden = true;
+  els.saveCompModal.hidden = true;
   els.backdrop.hidden = false;
   els.photoModal.hidden = false;
 }
@@ -1242,6 +2093,7 @@ function openPhotoModal(id) {
 function closeModals(closeDrawerToo = true) {
   els.photoModal.hidden = true;
   els.settingsModal.hidden = true;
+  els.saveCompModal.hidden = true;
   state.editingPhotoId = null;
   resetClearConfirm();
   if (closeDrawerToo) {
@@ -1256,6 +2108,7 @@ function closeModals(closeDrawerToo = true) {
 
 async function openSettingsModal() {
   els.photoModal.hidden = true;
+  els.saveCompModal.hidden = true;
   els.libraryDrawer.hidden = true;
   els.backdrop.hidden = false;
   els.settingsModal.hidden = false;
@@ -1267,10 +2120,12 @@ async function openSettingsModal() {
 function resetClearConfirm() {
   state.clearConfirmArmed = false;
   clearTimeout(state.clearConfirmTimer);
-  els.clearVaultBtn.textContent = 'Clear All On-Device Photos';
+  els.clearVaultBtn.textContent = 'Clear All On-Device Data';
 }
 
-// Pointer Gestures: Pan & Pinch-to-Zoom on Stage Viewports
+// =========================================================================
+// Pointer Gestures: Manual Pan & Pinch-to-Zoom (hr-normalized)
+// =========================================================================
 function attachPanZoomHandlers(containerEl, resolveTargetSlots) {
   const pointers = new Map();
   let startPoints = null;
@@ -1289,14 +2144,20 @@ function attachPanZoomHandlers(containerEl, resolveTargetSlots) {
     return map;
   }
 
-  function applyDelta(dxPct, dyPct, scaleFactor) {
+  function applyDelta(dxPx, dyPx, scaleFactor, vpW, vpH) {
     if (!startAligns) return;
     for (const [slot, base] of Object.entries(startAligns)) {
       const photo = getPhotoById(slot === 'a' ? state.slotAId : state.slotBId);
       if (!photo) continue;
+      const imgEl = slot === 'a' ? els.imgA : els.imgB;
+      const { w: natW, h: natH } = getNaturalDims(photo, imgEl);
+      const { h: hr } = getContainedRect(vpW, vpH, natW, natH);
+      const dxPct = (dxPx / hr) * 100;
+      const dyPct = (dyPx / hr) * 100;
+
       const nextScale = Math.max(0.5, Math.min(3.0, base.scale * scaleFactor));
-      const nextX = Math.max(-100, Math.min(100, base.x + dxPct));
-      const nextY = Math.max(-100, Math.min(100, base.y + dyPct));
+      const nextX = Math.max(-120, Math.min(120, base.x + dxPct));
+      const nextY = Math.max(-120, Math.min(120, base.y + dyPct));
       photo.align = { ...base, scale: nextScale, x: nextX, y: nextY };
       persistPhotoDebounced(photo);
     }
@@ -1305,8 +2166,8 @@ function attachPanZoomHandlers(containerEl, resolveTargetSlots) {
   }
 
   containerEl.addEventListener('pointerdown', (e) => {
-    if (!state.alignOpen) return;
-    if (e.target.closest('button, input, .guide-line-h, .slider-divider, .overlay-dock')) return;
+    if (!state.alignOpen || state.alignMode !== 'manual') return;
+    if (e.target.closest('button, input, .guide-line-h, .slider-divider, .overlay-dock, .landmark-pin')) return;
     containerEl.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -1333,16 +2194,12 @@ function attachPanZoomHandlers(containerEl, resolveTargetSlots) {
 
     const pts = Array.from(pointers.values());
     if (pts.length === 1 && startPoints.mode === 'pan') {
-      const dxPct = ((pts[0].x - startPoints.x) / rect.width) * 100;
-      const dyPct = ((pts[0].y - startPoints.y) / rect.height) * 100;
-      applyDelta(dxPct, dyPct, 1);
+      applyDelta(pts[0].x - startPoints.x, pts[0].y - startPoints.y, 1, rect.width, rect.height);
     } else if (pts.length >= 2 && startPoints.mode === 'pinch') {
       const cx = (pts[0].x + pts[1].x) / 2;
       const cy = (pts[0].y + pts[1].y) / 2;
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
-      const dxPct = ((cx - startPoints.x) / rect.width) * 100;
-      const dyPct = ((cy - startPoints.y) / rect.height) * 100;
-      applyDelta(dxPct, dyPct, dist / startPoints.dist);
+      applyDelta(cx - startPoints.x, cy - startPoints.y, dist / startPoints.dist, rect.width, rect.height);
     }
   });
 
@@ -1362,11 +2219,10 @@ function attachPanZoomHandlers(containerEl, resolveTargetSlots) {
   containerEl.addEventListener('pointerup', endPointer);
   containerEl.addEventListener('pointercancel', endPointer);
 
-  // Scroll wheel / trackpad zoom when Align mode is active
   containerEl.addEventListener(
     'wheel',
     (e) => {
-      if (!state.alignOpen) return;
+      if (!state.alignOpen || state.alignMode !== 'manual') return;
       e.preventDefault();
       const slots = getSlots();
       const factor = e.deltaY < 0 ? 1.04 : 0.96;
@@ -1432,7 +2288,6 @@ function attachSliderInteraction() {
 
   els.sliderFrame.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button, .guide-line-h')) return;
-    // If Align mode is active, only drag divider when grabbing the divider handle itself
     if (state.alignOpen && !e.target.closest('#slider-divider')) return;
     dragging = true;
     els.sliderFrame.setPointerCapture(e.pointerId);
@@ -1461,7 +2316,9 @@ function attachSliderInteraction() {
   });
 }
 
+// =========================================================================
 // Event Wiring
+// =========================================================================
 function wireEvents() {
   const triggerFilePicker = () => {
     els.fileInput.value = '';
@@ -1481,7 +2338,7 @@ function wireEvents() {
     btn.addEventListener('click', () => setMode(btn.dataset.mode));
   });
 
-  // Pose filters
+  // Pose filters (preserving active interval preset!)
   $$('[data-pose]', els.poseFilters).forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetPose = btn.dataset.pose;
@@ -1541,7 +2398,7 @@ function wireEvents() {
   els.paneA.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
     state.activePickerSlot = 'a';
-    if (state.alignOpen && state.alignTarget !== 'both') {
+    if (state.alignOpen && state.alignMode === 'manual' && state.alignTarget !== 'both') {
       state.alignTarget = 'a';
       $$('[data-target]', els.alignTargetGroup).forEach((b) =>
         b.classList.toggle('active', b.dataset.target === 'a')
@@ -1557,7 +2414,7 @@ function wireEvents() {
   els.paneB.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
     state.activePickerSlot = 'b';
-    if (state.alignOpen && state.alignTarget !== 'both') {
+    if (state.alignOpen && state.alignMode === 'manual' && state.alignTarget !== 'both') {
       state.alignTarget = 'b';
       $$('[data-target]', els.alignTargetGroup).forEach((b) =>
         b.classList.toggle('active', b.dataset.target === 'b')
@@ -1570,24 +2427,72 @@ function wireEvents() {
     els.pickSlotA.className = 'slot-switch-btn';
   });
 
-  // Align Dock
-  els.alignToggleBtn.addEventListener('click', () => {
-    state.alignOpen = !state.alignOpen;
-    els.alignDock.hidden = !state.alignOpen;
-    els.alignToggleBtn.classList.toggle('active', state.alignOpen);
-    els.paneA.classList.toggle('align-active', state.alignOpen);
-    els.paneB.classList.toggle('align-active', state.alignOpen);
-    syncAlignControls();
+  // Save Comparison button
+  els.saveCompBtn.addEventListener('click', openSaveComparisonModal);
+
+  // Auto-Align Points & Manual Align Dock triggers
+  els.pointsToggleBtn.addEventListener('click', () => openAlignDock('points'));
+  els.alignToggleBtn.addEventListener('click', () => openAlignDock('manual'));
+  els.alignDoneBtn.addEventListener('click', closeAlignDock);
+
+  $$('[data-align-mode]', els.alignModeGroup).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetMode = btn.dataset.alignMode;
+      if (targetMode === 'points' && state.mode !== 'side') {
+        setMode('side');
+      }
+      state.alignMode = targetMode;
+      if (targetMode === 'points') {
+        const next = computeNextMarkingStep();
+        if (!next.done) {
+          state.activeLandmark = next.key;
+          state.markingNextSlot = next.slot;
+        }
+      }
+      requestAnimationFrame(() => {
+        applyPhotoTransforms();
+        syncAlignControls();
+        renderLandmarks();
+      });
+    });
   });
 
-  els.alignDoneBtn.addEventListener('click', () => {
-    state.alignOpen = false;
-    els.alignDock.hidden = true;
-    els.alignToggleBtn.classList.remove('active');
-    els.paneA.classList.remove('align-active');
-    els.paneB.classList.remove('align-active');
+  // Landmark chip selection
+  $$('[data-landmark]', els.landmarkChips).forEach((chip) => {
+    chip.addEventListener('click', () => {
+      state.activeLandmark = chip.dataset.landmark;
+      renderLandmarks();
+    });
   });
 
+  els.clearPointsABtn.addEventListener('click', () => {
+    const photoA = getPhotoById(state.slotAId);
+    if (!photoA) return;
+    photoA.landmarks = {};
+    if (state.settings.storageMode === 'vault') savePhotoRecord(photoA).catch(() => {});
+    state.activeLandmark = 'shoulder';
+    state.markingNextSlot = 'a';
+    renderLandmarks();
+    showToast('Cleared points on A.');
+  });
+
+  els.clearPointsBBtn.addEventListener('click', () => {
+    const photoB = getPhotoById(state.slotBId);
+    if (!photoB) return;
+    photoB.landmarks = {};
+    if (state.settings.storageMode === 'vault') savePhotoRecord(photoB).catch(() => {});
+    const next = computeNextMarkingStep();
+    if (!next.done) {
+      state.activeLandmark = next.key;
+      state.markingNextSlot = next.slot;
+    }
+    renderLandmarks();
+    showToast('Cleared points on B.');
+  });
+
+  els.runAutoAlignBtn.addEventListener('click', () => runAutoAlign({ autoTriggered: false }));
+
+  // Manual align controls
   $$('[data-target]', els.alignTargetGroup).forEach((btn) => {
     btn.addEventListener('click', () => {
       state.alignTarget = btn.dataset.target;
@@ -1704,9 +2609,20 @@ function wireEvents() {
     }
   });
 
-  // Library Drawer
-  els.libraryBtn.addEventListener('click', openLibrary);
+  // Library & Saved Comparisons Drawer
+  els.libraryBtn.addEventListener('click', () => openDrawer('photos'));
+  els.savedBtn.addEventListener('click', () => openDrawer('saved'));
   els.drawerCloseBtn.addEventListener('click', closeLibrary);
+
+  $$('[data-drawer-tab]', els.drawerTabs).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.drawerTab = btn.dataset.drawerTab;
+      state.librarySelectMode = false;
+      state.selectedIds.clear();
+      renderDrawer();
+    });
+  });
+
   $$('[data-groupby]', els.libraryGroupBy).forEach((btn) => {
     btn.addEventListener('click', () => {
       state.libraryGroupBy = btn.dataset.groupby;
@@ -1754,9 +2670,65 @@ function wireEvents() {
     state.photos = state.photos.filter((p) => !state.selectedIds.has(p.id));
     state.selectedIds.clear();
     state.librarySelectMode = false;
-    renderLibrary();
+    renderDrawer();
     renderStage();
     showToast(`Deleted ${ids.length} photo${ids.length === 1 ? '' : 's'}.`);
+  });
+
+  // Save Comparison Modal
+  els.saveCompClose.addEventListener('click', () => closeModals(true));
+  els.saveCompCancel.addEventListener('click', () => closeModals(true));
+
+  els.saveCompForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const photoA = getPhotoById(state.slotAId);
+    const photoB = getPhotoById(state.slotBId);
+    if (!photoA || !photoB) return;
+
+    const delta = computeDeltaSummary(photoA, photoB);
+    const record = {
+      id: crypto.randomUUID(),
+      createdAt: Date.now(),
+      title: els.saveCompTitle.value.trim() || suggestComparisonTitle(photoA, photoB),
+      note: els.saveCompNote.value.trim(),
+      slotAId: photoA.id,
+      slotBId: photoB.id,
+      mode: state.mode === 'strip' ? 'side' : state.mode,
+      poseFilter: state.poseFilter,
+      alignA: { ...getAlign(photoA) },
+      alignB: { ...getAlign(photoB) },
+      sliderPos: state.sliderPos,
+      sliderHorizontal: state.sliderHorizontal,
+      overlayOpacity: state.overlayOpacity,
+      guidesVisible: Boolean(state.settings.guidesVisible),
+      guideShoulderY: state.settings.guideShoulderY,
+      guideWaistY: state.settings.guideWaistY,
+      deltaLabel: delta.daysText,
+      weightDelta: delta.weightText,
+    };
+
+    if (state.settings.storageMode === 'vault') {
+      await saveComparisonRecord(record);
+    }
+    state.comparisons.push(record);
+    renderSavedCountBadge();
+    closeModals(true);
+    showToast(`Saved "${record.title}" to on-device vault.`);
+  });
+
+  els.saveCompExportBtn.addEventListener('click', () => {
+    const photoA = getPhotoById(state.slotAId);
+    const photoB = getPhotoById(state.slotBId);
+    handleExportComparisonPng({
+      photoA,
+      photoB,
+      alignA: getAlign(photoA),
+      alignB: getAlign(photoB),
+      title: els.saveCompTitle.value.trim() || suggestComparisonTitle(photoA, photoB),
+      includeLabels: els.exportIncludeLabels.checked,
+      includeWeights: els.exportIncludeWeights.checked,
+      buttonEl: els.saveCompExportBtn,
+    });
   });
 
   // Photo Edit Modal
@@ -1811,7 +2783,7 @@ function wireEvents() {
 
     closeModals(false);
     renderStage();
-    if (!els.libraryDrawer.hidden) renderLibrary();
+    if (!els.libraryDrawer.hidden) renderDrawer();
     showToast('Photo details saved.');
   });
 
@@ -1825,7 +2797,7 @@ function wireEvents() {
     state.photos = state.photos.filter((p) => p.id !== id);
     closeModals(false);
     renderStage();
-    if (!els.libraryDrawer.hidden) renderLibrary();
+    if (!els.libraryDrawer.hidden) renderDrawer();
     showToast('Photo removed from device.');
   });
 
@@ -1841,12 +2813,14 @@ function wireEvents() {
       state.settings.storageMode = nextMode;
       await saveSetting('storageMode', nextMode);
       if (nextMode === 'vault') {
-        // Persist any photos currently held in memory
         for (const photo of state.photos) {
           await savePhotoRecord(photo);
         }
+        for (const comp of state.comparisons) {
+          await saveComparisonRecord(comp);
+        }
         requestPersistentStorage();
-        showToast('Switched to On-Device Vault. Photos saved locally.');
+        showToast('Switched to On-Device Vault. Photos & comparisons saved locally.');
       } else {
         showToast('Session Only mode active. New imports will not be saved on disk.');
       }
@@ -1885,7 +2859,7 @@ function wireEvents() {
     });
   });
 
-  // Export & Import Local Backup
+  // Export & Import Local Backup (includes photos, landmarks, and saved comparisons!)
   els.exportBackupBtn.addEventListener('click', async () => {
     if (state.photos.length === 0) {
       showToast('No photos to back up yet.');
@@ -1894,18 +2868,12 @@ function wireEvents() {
     els.exportBackupBtn.disabled = true;
     els.exportBackupBtn.textContent = 'Building Backup...';
     try {
-      const blob = await buildBackupBlob(state.photos, state.settings);
+      const blob = await buildBackupBlob(state.photos, state.settings, state.comparisons);
       const stamp = new Date().toISOString().slice(0, 10);
-      const filename = `baseline-backup-${stamp}.json`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast(`Exported ${state.photos.length} photo${state.photos.length === 1 ? '' : 's'} locally.`);
+      downloadBlobLocally(blob, `baseline-backup-${stamp}.json`);
+      showToast(
+        `Exported ${state.photos.length} photo${state.photos.length === 1 ? '' : 's'} & ${state.comparisons.length} saved comparison${state.comparisons.length === 1 ? '' : 's'}.`
+      );
     } catch {
       showToast('Could not create backup file.');
     } finally {
@@ -1925,7 +2893,7 @@ function wireEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const { photos, settings } = await parseBackupFile(file);
+      const { photos, settings, comparisons } = await parseBackupFile(file);
       const existingIds = new Set(state.photos.map((p) => p.id));
       const existingFps = new Set(state.photos.map((p) => p.fingerprint));
       let restored = 0;
@@ -1941,6 +2909,18 @@ function wireEvents() {
         restored++;
       }
 
+      const existingCompIds = new Set(state.comparisons.map((c) => c.id));
+      let restoredComps = 0;
+      for (const c of comparisons || []) {
+        if (!c?.id || existingCompIds.has(c.id)) continue;
+        if (state.settings.storageMode === 'vault') {
+          await saveComparisonRecord(c);
+        }
+        state.comparisons.push(c);
+        existingCompIds.add(c.id);
+        restoredComps++;
+      }
+
       if (settings && typeof settings === 'object') {
         for (const key of ['weightUnit', 'waistUnit', 'theme']) {
           if (key in settings) {
@@ -1954,7 +2934,8 @@ function wireEvents() {
       renderStage();
       await refreshStorageMeter();
       closeModals(true);
-      showToast(`Restored ${restored} photo${restored === 1 ? '' : 's'} from local backup.`);
+      const compSuffix = restoredComps > 0 ? ` & ${restoredComps} saved comparison${restoredComps === 1 ? '' : 's'}` : '';
+      showToast(`Restored ${restored} photo${restored === 1 ? '' : 's'}${compSuffix}.`);
     } catch (err) {
       showToast(err.message || 'Invalid backup file.');
     }
@@ -1964,21 +2945,24 @@ function wireEvents() {
   els.clearVaultBtn.addEventListener('click', async () => {
     if (!state.clearConfirmArmed) {
       state.clearConfirmArmed = true;
-      els.clearVaultBtn.textContent = 'Tap again to permanently clear local photos';
+      els.clearVaultBtn.textContent = 'Tap again to permanently clear local data';
       state.clearConfirmTimer = setTimeout(resetClearConfirm, 5000);
       return;
     }
     resetClearConfirm();
     await clearAllPhotos();
+    await clearAllComparisons();
     revokeAllUrls();
     state.photos = [];
+    state.comparisons = [];
     state.slotAId = null;
     state.slotBId = null;
     state.poseFilter = 'all';
     setPrivacyBlur(false);
+    closeAlignDock();
     closeModals(true);
     renderStage();
-    showToast('All on-device photos cleared.');
+    showToast('All on-device photos and saved comparisons cleared.');
   });
 
   // Backdrop click
@@ -2034,8 +3018,10 @@ function wireEvents() {
       setMode('strip');
     } else if (key === 'g') {
       els.guidesToggleBtn.click();
+    } else if (key === 'p') {
+      if (state.mode !== 'strip') openAlignDock('points');
     } else if (key === 'a') {
-      if (state.mode !== 'strip') els.alignToggleBtn.click();
+      if (state.mode !== 'strip') openAlignDock('manual');
     } else if (key === 's') {
       swapSlots();
     } else if (e.key === 'ArrowLeft') {
@@ -2054,9 +3040,27 @@ function wireEvents() {
   window.addEventListener('offline', updateNetworkBadge);
   window.addEventListener('resize', () => {
     if (state.mode === 'strip') renderStrip();
+    applyPhotoTransforms();
+    renderLandmarks();
   });
 
-  // Pan & Pinch handlers on viewports
+  // ResizeObserver keeps transforms & landmark pins razor-sharp whenever dock opens/closes
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => {
+      applyPhotoTransforms();
+      renderLandmarks();
+    });
+    ro.observe(els.viewportA);
+    ro.observe(els.viewportB);
+    ro.observe(els.sliderFrame);
+    ro.observe(els.overlayFrame);
+  }
+
+  // Landmark placement handlers
+  attachLandmarkPlacementHandler(els.viewportA, els.imgA, 'a');
+  attachLandmarkPlacementHandler(els.viewportB, els.imgB, 'b');
+
+  // Pan & Pinch handlers on viewports (Manual mode)
   attachPanZoomHandlers(els.viewportA, () => (state.alignTarget === 'both' ? ['a', 'b'] : ['a']));
   attachPanZoomHandlers(els.viewportB, () => (state.alignTarget === 'both' ? ['a', 'b'] : ['b']));
   attachPanZoomHandlers(els.sliderFrame, () =>
@@ -2092,7 +3096,9 @@ async function init() {
   applySettingsUI();
 
   if (state.settings.storageMode === 'vault') {
-    state.photos = await loadAllPhotos();
+    const [photos, comparisons] = await Promise.all([loadAllPhotos(), loadAllComparisons()]);
+    state.photos = photos;
+    state.comparisons = comparisons;
   }
 
   wireEvents();
