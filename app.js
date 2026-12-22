@@ -181,6 +181,10 @@ const els = {
   overlayMetaB: $('overlay-meta-b'),
   overlayDateA: $('overlay-date-a'),
   overlayDateB: $('overlay-date-b'),
+  overlayDock: $('overlay-dock'),
+  overlayHideBtn: $('overlay-hide-btn'),
+  overlayShowBtn: $('overlay-show-btn'),
+  overlayShowPct: $('overlay-show-pct'),
   overlayRange: $('overlay-range'),
   overlayPct: $('overlay-pct'),
   peekBeforeBtn: $('peek-before-btn'),
@@ -1007,6 +1011,7 @@ function setOverlayOpacity(pct) {
   els.overlayLayerB.style.opacity = String(clamped / 100);
   els.overlayRange.value = String(clamped);
   els.overlayPct.textContent = `${clamped}%`;
+  if (els.overlayShowPct) els.overlayShowPct.textContent = `${clamped}%`;
 }
 
 function stopBlink() {
@@ -2556,6 +2561,18 @@ function wireEvents() {
   });
 
   // Overlay Controls
+  els.overlayHideBtn.addEventListener('click', () => {
+    els.overlayDock.hidden = true;
+    els.overlayShowBtn.hidden = false;
+    requestAnimationFrame(() => applyPhotoTransforms());
+  });
+
+  els.overlayShowBtn.addEventListener('click', () => {
+    els.overlayDock.hidden = false;
+    els.overlayShowBtn.hidden = true;
+    requestAnimationFrame(() => applyPhotoTransforms());
+  });
+
   els.overlayRange.addEventListener('input', () => {
     stopBlink();
     setOverlayOpacity(Number(els.overlayRange.value));

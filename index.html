@@ -311,17 +311,23 @@
                   <span id="overlay-date-b" class="meta-date tabular">—</span>
                 </button>
               </div>
-              <div class="overlay-dock">
-                <div class="overlay-slider-wrap">
-                  <span>A</span>
-                  <input id="overlay-range" type="range" min="0" max="100" value="50" aria-label="Overlay opacity">
-                  <span>B</span>
-                  <span id="overlay-pct" class="tabular" style="min-width:34px;text-align:right;">50%</span>
-                </div>
+              <button id="overlay-show-btn" class="overlay-show-btn" type="button" hidden>
+                Overlay · <span id="overlay-show-pct" class="tabular">50%</span> ⌃
+              </button>
+            </div>
+            <div id="overlay-dock" class="overlay-dock">
+              <div class="overlay-slider-wrap">
+                <span class="overlay-end-label">A</span>
+                <input id="overlay-range" type="range" min="0" max="100" value="50" aria-label="Overlay opacity">
+                <span class="overlay-end-label">B</span>
+                <span id="overlay-pct" class="tabular overlay-pct">50%</span>
+                <button id="overlay-hide-btn" class="dock-mini-btn dock-hide-btn" type="button" title="Hide overlay controls">Hide</button>
+              </div>
+              <div class="overlay-actions-row">
                 <button class="dock-mini-btn" data-opacity="0" type="button">0%</button>
                 <button class="dock-mini-btn" data-opacity="50" type="button">50%</button>
                 <button class="dock-mini-btn" data-opacity="100" type="button">100%</button>
-                <button id="peek-before-btn" class="dock-mini-btn" type="button">Hold for A</button>
+                <button id="peek-before-btn" class="dock-mini-btn" type="button">Hold A</button>
                 <button id="blink-toggle-btn" class="dock-mini-btn" type="button">Blink</button>
               </div>
             </div>
