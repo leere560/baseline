@@ -2042,9 +2042,9 @@ body.privacy-blurred .library-drawer {
   right: calc(50% + 15px);
 }
 
+.landmark-pin.pin-head     { --pin-color: #7ea3c2; }
 .landmark-pin.pin-shoulder { --pin-color: #d2a467; }
 .landmark-pin.pin-waist    { --pin-color: #6da892; }
-.landmark-pin.pin-hip      { --pin-color: #7ea3c2; }
 
 /* Upgraded Align Dock */
 .align-dock {
@@ -2115,9 +2115,9 @@ body.privacy-blurred .library-drawer {
   border-color: var(--chip-color, var(--border-strong));
 }
 
+.lm-chip.lm-head     { --chip-color: #7ea3c2; }
 .lm-chip.lm-shoulder { --chip-color: #d2a467; }
 .lm-chip.lm-waist    { --chip-color: #6da892; }
-.lm-chip.lm-hip      { --chip-color: #7ea3c2; }
 
 .lm-dot {
   width: 8px;

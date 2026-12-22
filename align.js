@@ -4,18 +4,18 @@
  *
  * Coordinate conventions:
  * - Landmarks per photo are stored in image-normalized [0..1] x [0..1] coordinates:
- *     landmarks = { shoulder: {x, y}, waist: {x, y}, hip: {x, y} }
+ *     landmarks = { head: {x, y}, shoulder: {x, y}, waist: {x, y} }
  * - Alignment offsets align.x and align.y are expressed as percentages of the photo's
  *   rendered contained height (hr), so framing stays pixel-locked when switching
  *   between Side-by-Side, Slider, Overlay, mobile/desktop viewports, and PNG export.
  */
 
-export const LANDMARK_KEYS = ['shoulder', 'waist', 'hip'];
+export const LANDMARK_KEYS = ['head', 'shoulder', 'waist'];
 
 export const LANDMARK_META = {
+  head: { label: 'Head', short: 'H', hint: 'top of head / eye level' },
   shoulder: { label: 'Shoulder', short: 'S', hint: 'collarbone / shoulder line' },
   waist: { label: 'Waist', short: 'W', hint: 'navel / waist center' },
-  hip: { label: 'Hip', short: 'H', hint: 'hip / waistband center' },
 };
 
 const DEG2RAD = Math.PI / 180;

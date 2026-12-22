@@ -49,7 +49,7 @@ const state = {
   alignOpen: false,
   alignMode: 'points', // 'points' | 'manual'
   alignTarget: 'a', // 'a' | 'b' | 'both'
-  activeLandmark: 'shoulder', // 'shoulder' | 'waist' | 'hip'
+  activeLandmark: 'head', // 'head' | 'shoulder' | 'waist'
   markingNextSlot: 'a', // 'a' | 'b'
   sliderPos: 50,
   sliderHorizontal: false,
@@ -197,9 +197,9 @@ const els = {
   alignPointsPanel: $('align-points-panel'),
   alignManualPanel: $('align-manual-panel'),
   landmarkChips: $('landmark-chips'),
+  lmStatusHead: $('lm-status-head'),
   lmStatusShoulder: $('lm-status-shoulder'),
   lmStatusWaist: $('lm-status-waist'),
-  lmStatusHip: $('lm-status-hip'),
   clearPointsABtn: $('clear-points-a-btn'),
   clearPointsBBtn: $('clear-points-b-btn'),
   runAutoAlignBtn: $('run-auto-align-btn'),
@@ -551,9 +551,9 @@ function syncLandmarkDockUI() {
 
   // Update each landmark chip status (A / B / ✓)
   const statusEls = {
+    head: els.lmStatusHead,
     shoulder: els.lmStatusShoulder,
     waist: els.lmStatusWaist,
-    hip: els.lmStatusHip,
   };
   for (const key of LANDMARK_KEYS) {
     const hasA = Boolean(lmA[key]);
@@ -2470,7 +2470,7 @@ function wireEvents() {
     if (!photoA) return;
     photoA.landmarks = {};
     if (state.settings.storageMode === 'vault') savePhotoRecord(photoA).catch(() => {});
-    state.activeLandmark = 'shoulder';
+    state.activeLandmark = 'head';
     state.markingNextSlot = 'a';
     renderLandmarks();
     showToast('Cleared points on A.');

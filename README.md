@@ -14,7 +14,7 @@ A private, offline-first photo comparison studio designed for comparing progress
 
 ## Features
 
-- **3-Point Landmark Auto-Align:** Mark **Shoulder**, **Waist**, and **Hip** once per photo—Baseline uses exact 2D Procrustes alignment to automatically match scale, horizontal/vertical framing, and phone tilt across any pair without distorting waist/width changes.
+- **3-Point Landmark Auto-Align:** Mark **Head**, **Shoulder**, and **Waist** once per photo—Baseline uses exact 2D Procrustes alignment to automatically match scale, horizontal/vertical framing, and phone tilt across any pair without distorting waist/width changes.
 - **Saved Comparisons & Local PNG Export:** Bookmark named comparisons (preserving exact alignment, view mode, slider/overlay settings, and notes) inside your on-device vault, or render a crisp side-by-side PNG locally straight to Apple Files.
 - **Automatic Timeline:** Extracts original capture dates from iPhone `.heic`, `.jpg`, `.png`, and `.webp` EXIF metadata (with filename and file-date fallbacks).
 - **Quick Interval Jumps:** One-tap `Start → Now`, `1 Wk`, `2 Wk`, `1 Mo`, `3 Mo`, and `6 Mo` comparisons with elapsed time and optional weight delta.

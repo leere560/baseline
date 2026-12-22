@@ -125,7 +125,7 @@
             </div>
             <div>
               <h3 class="pillar-title">3-Point Auto-Align</h3>
-              <p class="pillar-desc">Mark Shoulders, Waist, and Hips once per photo to automatically match scale, position, and tilt across any pair.</p>
+              <p class="pillar-desc">Mark Head, Shoulder, and Waist once per photo to automatically match scale, position, and tilt across any pair.</p>
             </div>
             <div>
               <h3 class="pillar-title">Airplane-Mode Ready</h3>
@@ -166,7 +166,7 @@
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 2.5h9v11.5L8 11l-4.5 3V2.5Z"/></svg>
               Save
             </button>
-            <button id="points-toggle-btn" class="tool-chip" type="button" title="Mark Shoulder, Waist, and Hip points to auto-align (P)">
+            <button id="points-toggle-btn" class="tool-chip" type="button" title="Mark Head, Shoulder, and Waist points to auto-align (P)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="4.5"/><line x1="8" y1="1.5" x2="8" y2="4"/><line x1="8" y1="12" x2="8" y2="14.5"/><line x1="1.5" y1="8" x2="4" y2="8"/><line x1="12" y1="8" x2="14.5" y2="8"/></svg>
               Auto-Align
             </button>
@@ -356,7 +356,7 @@
               <button class="pill-btn active" data-align-mode="points" role="tab" type="button">Mark Points</button>
               <button class="pill-btn" data-align-mode="manual" role="tab" type="button">Manual</button>
             </div>
-            <span id="landmark-prompt" class="landmark-prompt">Tap Shoulder on A</span>
+            <span id="landmark-prompt" class="landmark-prompt">Tap Head on A</span>
             <div class="control-group">
               <button id="align-done-btn" class="btn-primary" style="height:30px;padding:0 12px;font-size:12px;" type="button">Done</button>
             </div>
@@ -365,20 +365,20 @@
           <!-- Sub-panel A: 3-Point Landmark Auto-Align -->
           <div id="align-points-panel" class="align-subpanel">
             <div class="landmark-chips" id="landmark-chips" role="group" aria-label="Select landmark point">
-              <button class="lm-chip lm-shoulder active" data-landmark="shoulder" type="button">
+              <button class="lm-chip lm-head active" data-landmark="head" type="button">
                 <span class="lm-dot"></span>
-                <span>1 · Shoulder</span>
+                <span>1 · Head</span>
+                <span class="lm-status" id="lm-status-head"></span>
+              </button>
+              <button class="lm-chip lm-shoulder" data-landmark="shoulder" type="button">
+                <span class="lm-dot"></span>
+                <span>2 · Shoulder</span>
                 <span class="lm-status" id="lm-status-shoulder"></span>
               </button>
               <button class="lm-chip lm-waist" data-landmark="waist" type="button">
                 <span class="lm-dot"></span>
-                <span>2 · Waist</span>
+                <span>3 · Waist</span>
                 <span class="lm-status" id="lm-status-waist"></span>
-              </button>
-              <button class="lm-chip lm-hip" data-landmark="hip" type="button">
-                <span class="lm-dot"></span>
-                <span>3 · Hip</span>
-                <span class="lm-status" id="lm-status-hip"></span>
               </button>
             </div>
             <div class="control-group">
