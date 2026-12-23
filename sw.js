@@ -5,7 +5,7 @@
  * Never intercepts or sends user photos anywhere.
  */
 
-const CACHE_NAME = 'baseline-shell-v6';
+const CACHE_NAME = 'baseline-shell-v7';
 
 const APP_SHELL = [
   './',

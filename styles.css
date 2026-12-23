@@ -96,6 +96,9 @@ html, body {
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   overscroll-behavior: none;
 }
 
@@ -104,11 +107,28 @@ button, input, select, textarea {
   color: inherit;
 }
 
+input, textarea, select {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+img {
+  -webkit-user-select: none !important;
+  user-select: none;
+  -webkit-touch-callout: none !important;
+  -webkit-user-drag: none;
+}
+
 button {
   cursor: pointer;
   border: none;
   background: none;
   padding: 0;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 button:focus-visible,
@@ -718,6 +738,8 @@ body.privacy-blurred .library-drawer {
   align-items: center;
   justify-content: center;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -728,6 +750,10 @@ body.privacy-blurred .library-drawer {
   transform-origin: center center;
   will-change: transform;
   pointer-events: none;
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none;
+  -webkit-user-drag: none;
   display: block;
 }
 
@@ -919,6 +945,8 @@ body.privacy-blurred .library-drawer {
   border: 1px solid var(--border-subtle);
   overflow: hidden;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -2019,6 +2047,9 @@ body.privacy-blurred .library-drawer {
   pointer-events: auto;
   cursor: grab;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   z-index: 11;
 }
 
@@ -2069,6 +2100,9 @@ body.privacy-blurred .library-drawer {
   letter-spacing: 0.02em;
   white-space: nowrap;
   pointer-events: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .landmark-pin.flip-left .landmark-pin-tag {
@@ -2093,6 +2127,9 @@ body.privacy-blurred .library-drawer {
   background: #0b0c0e;
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.72), 0 14px 36px rgba(0, 0, 0, 0.65);
   pointer-events: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   z-index: 95;
   overflow: visible;
 }
@@ -2118,6 +2155,10 @@ body.privacy-blurred .library-drawer {
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
+  pointer-events: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
 }
 

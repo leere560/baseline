@@ -35,7 +35,7 @@ import {
 } from './db.js';
 
 const MS_DAY = 86400000;
-const APP_VERSION = 'v6';
+const APP_VERSION = 'v7';
 const LOUPE_SIZE = 112;
 const LOUPE_ZOOM = 2.5;
 const DEG2RAD = Math.PI / 180;
@@ -643,6 +643,41 @@ function syncAutoAlignToggleUI() {
   els.autoAlignToggleLabel.textContent = enabled ? 'Auto: On' : 'Auto: Off';
 }
 
+function clearSelection() {
+  try {
+    const sel = window.getSelection?.();
+    if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Prevents iOS Safari's native long-press text-selection magnifier, Live Text
+ * OCR selector, double-tap-and-hold loupe, and Haptic Touch callout over
+ * interactive photo/pin surfaces while keeping Pointer Events active.
+ */
+function suppressIosTouchMagnifier(el, shouldSuppress = () => true) {
+  if (!el) return;
+  const blockTouch = (e) => {
+    if (!shouldSuppress(e)) return;
+    if (e.cancelable) e.preventDefault();
+  };
+  el.addEventListener('touchstart', blockTouch, { passive: false });
+  el.addEventListener('touchmove', blockTouch, { passive: false });
+  el.addEventListener('contextmenu', (e) => {
+    if (shouldSuppress(e)) e.preventDefault();
+  });
+  el.addEventListener('selectstart', (e) => {
+    if (shouldSuppress(e)) e.preventDefault();
+  });
+  el.addEventListener('dragstart', (e) => {
+    if (shouldSuppress(e)) e.preventDefault();
+  });
+  el.addEventListener('gesturestart', blockTouch, { passive: false });
+  el.addEventListener('gesturechange', blockTouch, { passive: false });
+}
+
 // 2.5× Touch Magnifier Loupe Renderer
 function showLoupe({ imgEl, photo, viewportRect, px, py, clientX, clientY, landmarkKey }) {
   if (!els.magnifierLoupe || !els.loupeCanvas || !imgEl || !photo) return;
@@ -817,11 +852,13 @@ function renderLandmarkLayer(layerEl, viewportEl, imgEl, photo, slot) {
 
     pin.appendChild(reticle);
     pin.appendChild(tag);
+    suppressIosTouchMagnifier(pin);
 
-    // Drag to fine-tune pin smoothly with live 2.5× Magnifier Loupe + auto-realign on lift
+    // Drag to fine-tune pin smoothly with live 2.5× Magnifier Loupe + optional auto-realign on lift
     pin.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       e.preventDefault();
+      clearSelection();
       pin.setPointerCapture(e.pointerId);
       state.activeLandmark = p.key;
       syncLandmarkDockUI();
@@ -1030,6 +1067,7 @@ function attachLandmarkPlacementHandler(viewportEl, imgEl, slot) {
     if (!rect.width || !rect.height) return;
 
     e.preventDefault();
+    clearSelection();
     viewportEl.setPointerCapture(e.pointerId);
 
     const photoA = getPhotoById(state.slotAId);
@@ -3332,6 +3370,18 @@ function wireEvents() {
 
   // One-tap App Update Checker (uses SW update only; zero user data sent)
   els.checkUpdateBtn.addEventListener('click', checkForUpdates);
+
+  // Suppress iOS Safari native text-selection loupe, Live Text OCR, and long-press callouts over photo stages
+  const isInteractiveControl = (e) => Boolean(e.target?.closest?.('button, input, select, textarea, a'));
+  suppressIosTouchMagnifier(els.viewportA, (e) => !isInteractiveControl(e));
+  suppressIosTouchMagnifier(els.viewportB, (e) => !isInteractiveControl(e));
+  suppressIosTouchMagnifier(els.sliderFrame, (e) => !isInteractiveControl(e));
+  suppressIosTouchMagnifier(els.overlayFrame, (e) => !isInteractiveControl(e));
+  document.addEventListener('selectstart', (e) => {
+    if (!e.target?.closest?.('input, textarea, select')) {
+      e.preventDefault();
+    }
+  });
 
   // Landmark placement handlers
   attachLandmarkPlacementHandler(els.viewportA, els.imgA, 'a');
