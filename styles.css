@@ -2213,6 +2213,36 @@ body.privacy-blurred .library-drawer {
   color: var(--sage);
 }
 
+.auto-align-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.auto-align-toggle .toggle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.65;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast);
+}
+
+.auto-align-toggle.active {
+  border-color: var(--sage);
+  background: rgba(109, 168, 146, 0.16);
+  color: var(--text-primary);
+}
+
+.auto-align-toggle.active .toggle-dot {
+  background: var(--sage);
+  opacity: 1;
+  box-shadow: 0 0 6px rgba(109, 168, 146, 0.7);
+}
+
 .btn-primary:disabled,
 .btn-secondary:disabled {
   opacity: 0.42;
@@ -2585,6 +2615,7 @@ body.privacy-blurred .library-drawer {
   .align-dock #align-done-btn,
   .align-dock #clear-points-a-btn,
   .align-dock #clear-points-b-btn,
+  .align-dock #auto-align-toggle-btn,
   .align-dock #run-auto-align-btn,
   .align-dock #align-reset-btn {
     height: 36px !important;
@@ -2613,11 +2644,23 @@ body.privacy-blurred .library-drawer {
   .align-subpanel > .control-group {
     width: 100%;
     display: flex;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+
+  .align-dock .points-action-row #clear-points-a-btn,
+  .align-dock .points-action-row #clear-points-b-btn,
+  .align-dock .points-action-row #auto-align-toggle-btn {
+    padding: 0 8px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .align-subpanel > .control-group #run-auto-align-btn {
     flex: 1;
+    min-width: 0;
+    padding: 0 8px;
+    white-space: nowrap;
   }
 
   .filmstrip-bar {

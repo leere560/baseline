@@ -387,10 +387,14 @@
                 <span class="lm-status" id="lm-status-waist"></span>
               </button>
             </div>
-            <div class="control-group">
+            <div class="control-group points-action-row">
               <button id="clear-points-a-btn" class="btn-secondary" style="height:30px;font-size:12px;" type="button">Clear A</button>
               <button id="clear-points-b-btn" class="btn-secondary" style="height:30px;font-size:12px;" type="button">Clear B</button>
-              <button id="run-auto-align-btn" class="btn-primary" style="height:30px;font-size:12px;" type="button" disabled>Auto-Align Pair</button>
+              <button id="auto-align-toggle-btn" class="btn-secondary auto-align-toggle" style="height:30px;font-size:12px;" type="button" aria-pressed="false" title="Automatically align on pin release">
+                <span class="toggle-dot" aria-hidden="true"></span>
+                <span id="auto-align-toggle-label">Auto: Off</span>
+              </button>
+              <button id="run-auto-align-btn" class="btn-primary" style="height:30px;font-size:12px;" type="button" disabled>Align Pair</button>
             </div>
           </div>
 
@@ -699,7 +703,7 @@
         <h3 class="settings-section-title">App Updates</h3>
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label">Version <span id="app-version-label" class="tabular">v5</span></div>
+            <div class="setting-label">Version <span id="app-version-label" class="tabular">v6</span></div>
             <div id="update-status-text" class="setting-desc">Offline ready · Your local photos stay safe on update.</div>
           </div>
           <button id="check-update-btn" class="btn-secondary" type="button">Check for Updates</button>

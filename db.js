@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   waistUnit: 'in',      // 'in' | 'cm'
   autoBlurOnHide: true,
   compressOnSave: false,
+  autoAlignOnPin: false,
   guidesVisible: false,
   guideShoulderY: 26,
   guideWaistY: 56,

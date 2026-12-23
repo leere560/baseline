@@ -35,7 +35,7 @@ import {
 } from './db.js';
 
 const MS_DAY = 86400000;
-const APP_VERSION = 'v5';
+const APP_VERSION = 'v6';
 const LOUPE_SIZE = 112;
 const LOUPE_ZOOM = 2.5;
 const DEG2RAD = Math.PI / 180;
@@ -213,6 +213,8 @@ const els = {
   lmStatusWaist: $('lm-status-waist'),
   clearPointsABtn: $('clear-points-a-btn'),
   clearPointsBBtn: $('clear-points-b-btn'),
+  autoAlignToggleBtn: $('auto-align-toggle-btn'),
+  autoAlignToggleLabel: $('auto-align-toggle-label'),
   runAutoAlignBtn: $('run-auto-align-btn'),
   alignTargetGroup: $('align-target-group'),
   alignZoom: $('align-zoom'),
@@ -600,7 +602,9 @@ function syncLandmarkDockUI() {
     els.paneA.classList.remove('marking-target');
     els.paneB.classList.remove('marking-target');
   } else if (step.done) {
-    els.landmarkPrompt.textContent = 'Matched · Drag pins';
+    els.landmarkPrompt.textContent = state.settings.autoAlignOnPin
+      ? 'Auto · Drag pins'
+      : 'Ready · Tap Align';
     els.paneA.classList.remove('marking-target');
     els.paneB.classList.remove('marking-target');
   } else {
@@ -627,7 +631,16 @@ function syncLandmarkDockUI() {
   els.clearPointsBBtn.disabled = !hasAnyB;
   els.runAutoAlignBtn.disabled = matched.length < 2 || !photoA || !photoB || photoA.id === photoB.id;
   els.runAutoAlignBtn.textContent =
-    matched.length >= 2 ? `Auto-Align (${matched.length} pts)` : 'Auto-Align Pair';
+    matched.length >= 2 ? `Align (${matched.length} pts)` : 'Align Pair';
+  syncAutoAlignToggleUI();
+}
+
+function syncAutoAlignToggleUI() {
+  if (!els.autoAlignToggleBtn || !els.autoAlignToggleLabel) return;
+  const enabled = Boolean(state.settings.autoAlignOnPin);
+  els.autoAlignToggleBtn.classList.toggle('active', enabled);
+  els.autoAlignToggleBtn.setAttribute('aria-pressed', String(enabled));
+  els.autoAlignToggleLabel.textContent = enabled ? 'Auto: On' : 'Auto: Off';
 }
 
 // 2.5× Touch Magnifier Loupe Renderer
@@ -868,7 +881,14 @@ function renderLandmarkLayer(layerEl, viewportEl, imgEl, photo, slot) {
 
         const photoA = getPhotoById(state.slotAId);
         const photoB = getPhotoById(state.slotBId);
-        if (moved && photoA && photoB && photoA.id !== photoB.id && getMatchedLandmarkKeys(photoA, photoB).length >= 2) {
+        if (
+          state.settings.autoAlignOnPin &&
+          moved &&
+          photoA &&
+          photoB &&
+          photoA.id !== photoB.id &&
+          getMatchedLandmarkKeys(photoA, photoB).length >= 2
+        ) {
           runAutoAlign({ autoTriggered: true });
         } else {
           renderLandmarks();
@@ -1068,6 +1088,7 @@ function attachLandmarkPlacementHandler(viewportEl, imgEl, slot) {
 
       const matchedAfter = getMatchedLandmarkKeys(photoA, photoB).length;
       const shouldAutoAlign =
+        Boolean(state.settings.autoAlignOnPin) &&
         photoA &&
         photoB &&
         photoA.id !== photoB.id &&
@@ -1150,6 +1171,7 @@ function applySettingsUI() {
   applyTheme();
   applyPrivacyStatusPill();
   applyGuides();
+  syncAutoAlignToggleUI();
 
   $$('[data-storage-mode]').forEach((b) =>
     b.classList.toggle('active', b.dataset.storageMode === state.settings.storageMode)
@@ -2716,6 +2738,18 @@ function wireEvents() {
     }
     renderLandmarks();
     showToast('Cleared points on B.');
+  });
+
+  els.autoAlignToggleBtn.addEventListener('click', () => {
+    const next = !state.settings.autoAlignOnPin;
+    state.settings.autoAlignOnPin = next;
+    saveSetting('autoAlignOnPin', next);
+    syncLandmarkDockUI();
+    showToast(
+      next
+        ? 'Auto-align on pin release: ON'
+        : 'Auto-align on pin release: OFF — tap Align when ready'
+    );
   });
 
   els.runAutoAlignBtn.addEventListener('click', () => runAutoAlign({ autoTriggered: false }));
