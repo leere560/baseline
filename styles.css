@@ -2080,6 +2080,47 @@ body.privacy-blurred .library-drawer {
 .landmark-pin.pin-shoulder { --pin-color: #d2a467; }
 .landmark-pin.pin-waist    { --pin-color: #6da892; }
 
+/* 2.5× Touch Magnifier Loupe */
+.magnifier-loupe {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 112px;
+  height: 112px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2.5px solid var(--loupe-color, #d2a467);
+  background: #0b0c0e;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.72), 0 14px 36px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  z-index: 95;
+  overflow: visible;
+}
+
+.magnifier-loupe canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: block;
+}
+
+.loupe-badge {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(15, 16, 19, 0.94);
+  border: 1px solid var(--loupe-color, #d2a467);
+  color: #f4f2ee;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+}
+
 /* Upgraded Align Dock */
 .align-dock {
   flex-direction: column;
@@ -2631,6 +2672,10 @@ body.privacy-blurred .library-drawer {
     height: 32px;
     padding: 0 4px;
     font-size: 11.5px;
+  }
+
+  #check-update-btn {
+    height: 38px;
   }
 
   .modal-footer {

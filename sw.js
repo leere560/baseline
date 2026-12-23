@@ -5,7 +5,7 @@
  * Never intercepts or sends user photos anywhere.
  */
 
-const CACHE_NAME = 'baseline-shell-v4';
+const CACHE_NAME = 'baseline-shell-v5';
 
 const APP_SHELL = [
   './',
@@ -27,7 +27,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -45,6 +45,25 @@ self.addEventListener('activate', (event) => {
       )
       .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'CHECK_UPDATE') {
+    const port = event.ports?.[0];
+    event.waitUntil(
+      fetch('./sw.js', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+        .then((text) => {
+          const m = text.match(/CACHE_NAME\s*=\s*['"]([^'"]+)['"]/);
+          const remoteCache = m ? m[1] : null;
+          const hasUpdate = Boolean(remoteCache && remoteCache !== CACHE_NAME);
+          port?.postMessage({ ok: true, current: CACHE_NAME, remote: remoteCache, hasUpdate });
+        })
+        .catch((err) => {
+          port?.postMessage({ ok: false, error: err?.message || 'offline' });
+        })
+    );
+  }
 });
 
 self.addEventListener('fetch', (event) => {

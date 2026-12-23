@@ -695,6 +695,17 @@
         </div>
       </div>
 
+      <div class="settings-section">
+        <h3 class="settings-section-title">App Updates</h3>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label">Version <span id="app-version-label" class="tabular">v5</span></div>
+            <div id="update-status-text" class="setting-desc">Offline ready · Your local photos stay safe on update.</div>
+          </div>
+          <button id="check-update-btn" class="btn-secondary" type="button">Check for Updates</button>
+        </div>
+      </div>
+
       <div id="install-tip" class="install-tip">
         <strong>iPhone / iPad Tip:</strong> In Safari, tap <strong>Share → Add to Home Screen</strong>. Home Screen web apps keep their own isolated on-device vault and work completely offline.
       </div>
@@ -704,6 +715,12 @@
         <button id="clear-vault-btn" class="btn-danger" style="width:100%;" type="button">Clear All On-Device Data</button>
       </div>
     </div>
+  </div>
+
+  <!-- 2.5× Touch Magnifier Loupe (shown while placing or dragging landmark pins) -->
+  <div id="magnifier-loupe" class="magnifier-loupe" aria-hidden="true" hidden>
+    <canvas id="loupe-canvas" width="224" height="224"></canvas>
+    <span id="loupe-badge" class="loupe-badge">Head · eyes / chin</span>
   </div>
 
   <!-- Desktop Drag & Drop Overlay -->

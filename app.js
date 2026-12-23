@@ -35,6 +35,12 @@ import {
 } from './db.js';
 
 const MS_DAY = 86400000;
+const APP_VERSION = 'v5';
+const LOUPE_SIZE = 112;
+const LOUPE_ZOOM = 2.5;
+const DEG2RAD = Math.PI / 180;
+
+let swRegistration = null;
 
 const state = {
   photos: [],
@@ -68,6 +74,7 @@ const state = {
   clearConfirmTimer: null,
   clearConfirmArmed: false,
   swReady: false,
+  updateAvailable: false,
 };
 
 // Object URL cache to prevent leaks and flicker
@@ -282,8 +289,15 @@ const els = {
   unitsGroup: $('units-group'),
   exportBackupBtn: $('export-backup-btn'),
   importBackupBtn: $('import-backup-btn'),
+  appVersionLabel: $('app-version-label'),
+  updateStatusText: $('update-status-text'),
+  checkUpdateBtn: $('check-update-btn'),
   installTip: $('install-tip'),
   clearVaultBtn: $('clear-vault-btn'),
+
+  magnifierLoupe: $('magnifier-loupe'),
+  loupeCanvas: $('loupe-canvas'),
+  loupeBadge: $('loupe-badge'),
 
   dropOverlay: $('drop-overlay'),
   toastContainer: $('toast-container'),
@@ -616,6 +630,121 @@ function syncLandmarkDockUI() {
     matched.length >= 2 ? `Auto-Align (${matched.length} pts)` : 'Auto-Align Pair';
 }
 
+// 2.5× Touch Magnifier Loupe Renderer
+function showLoupe({ imgEl, photo, viewportRect, px, py, clientX, clientY, landmarkKey }) {
+  if (!els.magnifierLoupe || !els.loupeCanvas || !imgEl || !photo) return;
+  const meta = LANDMARK_META[landmarkKey] || { label: 'Point', hint: '', color: '#d2a467' };
+  const color = meta.color || '#d2a467';
+
+  els.magnifierLoupe.style.setProperty('--loupe-color', color);
+  els.loupeBadge.textContent = meta.hint ? `${meta.label} · ${meta.hint}` : meta.label;
+
+  const half = LOUPE_SIZE / 2;
+  const padX = half + 12;
+  const clampedX = Math.max(padX, Math.min(window.innerWidth - padX, clientX));
+  const offsetAbove = 94;
+  const preferredY = clientY - offsetAbove;
+  const loupeY =
+    preferredY < half + 18
+      ? Math.min(window.innerHeight - half - 22, clientY + offsetAbove)
+      : preferredY;
+
+  els.magnifierLoupe.style.left = `${clampedX.toFixed(1)}px`;
+  els.magnifierLoupe.style.top = `${loupeY.toFixed(1)}px`;
+  els.magnifierLoupe.hidden = false;
+
+  const ctx = els.loupeCanvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = els.loupeCanvas.width / LOUPE_SIZE;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b0c0e';
+  ctx.fillRect(0, 0, LOUPE_SIZE, LOUPE_SIZE);
+
+  if (imgEl.complete && imgEl.naturalWidth > 0 && viewportRect.width > 0 && viewportRect.height > 0) {
+    const a = getAlign(photo);
+    const dims = getNaturalDims(photo, imgEl);
+    const { w: wr, h: hr } = getContainedRect(viewportRect.width, viewportRect.height, dims.w, dims.h);
+
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.scale(LOUPE_ZOOM, LOUPE_ZOOM);
+    ctx.translate(-px, -py);
+
+    const cx = viewportRect.width / 2 + ((a.x || 0) / 100) * hr;
+    const cy = viewportRect.height / 2 + ((a.y || 0) / 100) * hr;
+    ctx.translate(cx, cy);
+    ctx.scale(a.scale || 1, a.scale || 1);
+    ctx.rotate((a.rotate || 0) * DEG2RAD);
+    ctx.drawImage(imgEl, -wr / 2, -hr / 2, wr, hr);
+    ctx.restore();
+  }
+
+  // Precision crosshair with open center pixel window
+  ctx.save();
+  ctx.lineCap = 'round';
+  const gap = 5;
+  const arm = 22;
+
+  // Dark contrast halo
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(half - arm, half); ctx.lineTo(half - gap, half);
+  ctx.moveTo(half + gap, half); ctx.lineTo(half + arm, half);
+  ctx.moveTo(half, half - arm); ctx.lineTo(half, half - gap);
+  ctx.moveTo(half, half + gap); ctx.lineTo(half, half + arm);
+  ctx.stroke();
+
+  // Colored hairline reticle
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(half - arm, half); ctx.lineTo(half - gap, half);
+  ctx.moveTo(half + gap, half); ctx.lineTo(half + arm, half);
+  ctx.moveTo(half, half - arm); ctx.lineTo(half, half - gap);
+  ctx.moveTo(half, half + gap); ctx.lineTo(half, half + arm);
+  ctx.stroke();
+
+  // Tiny center pinpoint dot
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(half, half, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function hideLoupe() {
+  if (els.magnifierLoupe) els.magnifierLoupe.hidden = true;
+}
+
+function updateLandmarkVisualInPlace(layerEl, viewportRect, imgEl, photo, key, px, py) {
+  const pin = layerEl.querySelector(`.landmark-pin[data-landmark="${key}"]`);
+  if (pin) {
+    pin.style.left = `${px.toFixed(1)}px`;
+    pin.style.top = `${py.toFixed(1)}px`;
+    pin.classList.toggle('flip-left', px > viewportRect.width * 0.72);
+  }
+  const poly = layerEl.querySelector('.landmark-axis-svg polyline');
+  if (poly && photo?.landmarks) {
+    const dims = getNaturalDims(photo, imgEl);
+    const align = getAlign(photo);
+    const pts = [];
+    for (const k of LANDMARK_KEYS) {
+      if (!photo.landmarks[k]) continue;
+      const pt = imagePointToViewport(
+        photo.landmarks[k],
+        align,
+        viewportRect.width,
+        viewportRect.height,
+        dims.w,
+        dims.h
+      );
+      pts.push(`${pt.x.toFixed(1)},${pt.y.toFixed(1)}`);
+    }
+    if (pts.length >= 2) poly.setAttribute('points', pts.join(' '));
+  }
+}
+
 function renderLandmarkLayer(layerEl, viewportEl, imgEl, photo, slot) {
   const show = state.alignOpen && state.alignMode === 'points' && state.mode === 'side' && Boolean(photo);
   layerEl.hidden = !show;
@@ -676,32 +805,77 @@ function renderLandmarkLayer(layerEl, viewportEl, imgEl, photo, slot) {
     pin.appendChild(reticle);
     pin.appendChild(tag);
 
-    // Drag to fine-tune pin smoothly
+    // Drag to fine-tune pin smoothly with live 2.5× Magnifier Loupe + auto-realign on lift
     pin.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      e.preventDefault();
       pin.setPointerCapture(e.pointerId);
       state.activeLandmark = p.key;
       syncLandmarkDockUI();
 
-      const updatePinPos = (ev) => {
+      let moved = false;
+
+      const handleDrag = (ev, markMoved) => {
         const rect = viewportEl.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const px = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
         const py = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
-        const dims = getNaturalDims(photo, imgEl);
-        const imgPt = viewportPointToImage(px, py, getAlign(photo), rect.width, rect.height, dims.w, dims.h);
-        getPhotoLandmarks(photo)[p.key] = imgPt;
-        persistPhotoDebounced(photo);
-        renderLandmarks();
+        if (markMoved) {
+          moved = true;
+          const dims = getNaturalDims(photo, imgEl);
+          const imgPt = viewportPointToImage(px, py, getAlign(photo), rect.width, rect.height, dims.w, dims.h);
+          getPhotoLandmarks(photo)[p.key] = imgPt;
+          updateLandmarkVisualInPlace(layerEl, rect, imgEl, photo, p.key, px, py);
+        }
+        showLoupe({
+          imgEl,
+          photo,
+          viewportRect: rect,
+          px,
+          py,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+          landmarkKey: p.key,
+        });
       };
+
+      // Immediately open the 2.5× Loupe centered on the pin
+      const initRect = viewportEl.getBoundingClientRect();
+      const initPx = parseFloat(pin.style.left) || (e.clientX - initRect.left);
+      const initPy = parseFloat(pin.style.top) || (e.clientY - initRect.top);
+      showLoupe({
+        imgEl,
+        photo,
+        viewportRect: initRect,
+        px: initPx,
+        py: initPy,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        landmarkKey: p.key,
+      });
+
+      const onMove = (ev) => handleDrag(ev, true);
 
       const onUp = () => {
-        pin.removeEventListener('pointermove', updatePinPos);
+        pin.removeEventListener('pointermove', onMove);
         pin.removeEventListener('pointerup', onUp);
         pin.removeEventListener('pointercancel', onUp);
+        hideLoupe();
+
+        if (moved && state.settings.storageMode === 'vault') {
+          savePhotoRecord(photo).catch(() => {});
+        }
+
+        const photoA = getPhotoById(state.slotAId);
+        const photoB = getPhotoById(state.slotBId);
+        if (moved && photoA && photoB && photoA.id !== photoB.id && getMatchedLandmarkKeys(photoA, photoB).length >= 2) {
+          runAutoAlign({ autoTriggered: true });
+        } else {
+          renderLandmarks();
+        }
       };
 
-      pin.addEventListener('pointermove', updatePinPos);
+      pin.addEventListener('pointermove', onMove);
       pin.addEventListener('pointerup', onUp);
       pin.addEventListener('pointercancel', onUp);
     });
@@ -756,6 +930,7 @@ function openAlignDock(alignMode) {
 }
 
 function closeAlignDock() {
+  hideLoupe();
   state.alignOpen = false;
   document.body.classList.remove('align-dock-open');
   els.alignDock.hidden = true;
@@ -787,7 +962,7 @@ function runAutoAlign({ autoTriggered = false } = {}) {
 
   const result = computeAutoAlignment(photoA, photoB, vpW, vpH);
   if (!result) {
-    showToast('Mark at least 2 matching points (e.g. Shoulder & Waist) on both A and B.');
+    showToast('Mark at least 2 matching points (e.g. Head & Shoulder) on both A and B.');
     return;
   }
 
@@ -822,6 +997,8 @@ function runAutoAlign({ autoTriggered = false } = {}) {
 }
 
 function attachLandmarkPlacementHandler(viewportEl, imgEl, slot) {
+  const layerEl = slot === 'a' ? els.landmarksA : els.landmarksB;
+
   viewportEl.addEventListener('pointerdown', (e) => {
     if (!state.alignOpen || state.alignMode !== 'points' || state.mode !== 'side') return;
     if (e.target.closest('button, input, .landmark-pin, .guide-line-h')) return;
@@ -832,35 +1009,80 @@ function attachLandmarkPlacementHandler(viewportEl, imgEl, slot) {
     const rect = viewportEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
 
-    const px = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-    const dims = getNaturalDims(photo, imgEl);
-    const imgPt = viewportPointToImage(px, py, getAlign(photo), rect.width, rect.height, dims.w, dims.h);
+    e.preventDefault();
+    viewportEl.setPointerCapture(e.pointerId);
 
     const photoA = getPhotoById(state.slotAId);
     const photoB = getPhotoById(state.slotBId);
-    const wasCompleteBefore = getMatchedLandmarkKeys(photoA, photoB).length === 3;
-
+    const matchedBefore = getMatchedLandmarkKeys(photoA, photoB).length;
     const key = state.activeLandmark;
-    getPhotoLandmarks(photo)[key] = imgPt;
-    if (state.settings.storageMode === 'vault') {
-      savePhotoRecord(photo).catch(() => {});
-    }
+    const hadPointBefore = Boolean(photo.landmarks?.[key]);
 
-    // Advance intelligently to the next unmarked landmark
-    const next = computeNextMarkingStep();
-    if (!next.done) {
-      state.activeLandmark = next.key;
-      state.markingNextSlot = next.slot;
-    }
+    const placeAt = (ev, firstTouch) => {
+      const r = viewportEl.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const px = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+      const py = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      const dims = getNaturalDims(photo, imgEl);
+      const imgPt = viewportPointToImage(px, py, getAlign(photo), r.width, r.height, dims.w, dims.h);
+      getPhotoLandmarks(photo)[key] = imgPt;
 
-    renderLandmarks();
+      if (firstTouch) {
+        renderLandmarks();
+      } else {
+        updateLandmarkVisualInPlace(layerEl, r, imgEl, photo, key, px, py);
+      }
 
-    // Auto-align immediately once all 3 matching landmarks are placed on both photos!
-    const isCompleteNow = getMatchedLandmarkKeys(photoA, photoB).length === 3;
-    if (!wasCompleteBefore && isCompleteNow && photoA && photoB && photoA.id !== photoB.id) {
-      runAutoAlign({ autoTriggered: true });
-    }
+      showLoupe({
+        imgEl,
+        photo,
+        viewportRect: r,
+        px,
+        py,
+        clientX: ev.clientX,
+        clientY: ev.clientY,
+        landmarkKey: key,
+      });
+    };
+
+    placeAt(e, true);
+
+    const onMove = (ev) => placeAt(ev, false);
+
+    const onUp = () => {
+      viewportEl.removeEventListener('pointermove', onMove);
+      viewportEl.removeEventListener('pointerup', onUp);
+      viewportEl.removeEventListener('pointercancel', onUp);
+      hideLoupe();
+
+      if (state.settings.storageMode === 'vault') {
+        savePhotoRecord(photo).catch(() => {});
+      }
+
+      // Advance intelligently to the next unmarked landmark
+      const next = computeNextMarkingStep();
+      if (!next.done) {
+        state.activeLandmark = next.key;
+        state.markingNextSlot = next.slot;
+      }
+
+      const matchedAfter = getMatchedLandmarkKeys(photoA, photoB).length;
+      const shouldAutoAlign =
+        photoA &&
+        photoB &&
+        photoA.id !== photoB.id &&
+        ((matchedBefore < 3 && matchedAfter === 3) || (hadPointBefore && matchedAfter >= 2));
+
+      if (shouldAutoAlign) {
+        runAutoAlign({ autoTriggered: true });
+      } else {
+        renderLandmarks();
+      }
+    };
+
+    viewportEl.addEventListener('pointermove', onMove);
+    viewportEl.addEventListener('pointerup', onUp);
+    viewportEl.addEventListener('pointercancel', onUp);
   });
 }
 
@@ -2118,6 +2340,7 @@ async function openSettingsModal() {
   els.backdrop.hidden = false;
   els.settingsModal.hidden = false;
   updateNetworkBadge();
+  syncUpdateUI();
   applySettingsUI();
   await refreshStorageMeter();
 }
@@ -3073,6 +3296,9 @@ function wireEvents() {
     ro.observe(els.overlayFrame);
   }
 
+  // One-tap App Update Checker (uses SW update only; zero user data sent)
+  els.checkUpdateBtn.addEventListener('click', checkForUpdates);
+
   // Landmark placement handlers
   attachLandmarkPlacementHandler(els.viewportA, els.imgA, 'a');
   attachLandmarkPlacementHandler(els.viewportB, els.imgB, 'b');
@@ -3091,16 +3317,177 @@ function wireEvents() {
   attachSliderInteraction();
 }
 
-// Service Worker Registration (Offline Airplane Mode support)
+function syncUpdateUI(statusMsg = null) {
+  if (els.appVersionLabel) els.appVersionLabel.textContent = APP_VERSION;
+  if (!els.checkUpdateBtn || !els.updateStatusText) return;
+
+  if (state.updateAvailable) {
+    els.checkUpdateBtn.textContent = 'Reload to Update';
+    els.checkUpdateBtn.className = 'btn-primary';
+    els.updateStatusText.textContent = 'New version ready — tap to apply (your local photos stay safe).';
+  } else {
+    els.checkUpdateBtn.textContent = 'Check for Updates';
+    els.checkUpdateBtn.className = 'btn-secondary';
+    if (statusMsg) {
+      els.updateStatusText.textContent = statusMsg;
+    } else if (!navigator.onLine) {
+      els.updateStatusText.textContent = 'Offline · Connect to the internet to check for updates.';
+    } else {
+      els.updateStatusText.textContent = 'Offline ready · Your local photos stay safe on update.';
+    }
+  }
+}
+
+function queryServiceWorkerForUpdate(worker) {
+  return new Promise((resolve) => {
+    if (!worker) {
+      resolve(null);
+      return;
+    }
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), 4000);
+    channel.port1.onmessage = (event) => {
+      clearTimeout(timer);
+      resolve(event.data || null);
+    };
+    try {
+      worker.postMessage({ type: 'CHECK_UPDATE' }, [channel.port2]);
+    } catch {
+      clearTimeout(timer);
+      resolve(null);
+    }
+  });
+}
+
+async function checkForUpdates() {
+  if (state.updateAvailable) {
+    window.location.reload();
+    return;
+  }
+
+  if (!navigator.onLine) {
+    syncUpdateUI('Offline — reconnect to check for updates.');
+    showToast('Offline — connect to check for updates.');
+    return;
+  }
+
+  if (!('serviceWorker' in navigator)) {
+    syncUpdateUI(`Current version: ${APP_VERSION}`);
+    showToast(`Running ${APP_VERSION}.`);
+    return;
+  }
+
+  els.checkUpdateBtn.disabled = true;
+  els.checkUpdateBtn.textContent = 'Checking...';
+  els.updateStatusText.textContent = 'Checking GitHub Pages for a newer build...';
+
+  try {
+    const reg =
+      swRegistration ||
+      (await navigator.serviceWorker.getRegistration('./')) ||
+      (await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }));
+    swRegistration = reg;
+
+    let foundNew = false;
+    const onUpdateFound = () => {
+      foundNew = true;
+      const nw = reg.installing;
+      if (nw) {
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' || nw.state === 'activated') {
+            state.updateAvailable = true;
+            syncUpdateUI();
+          }
+        });
+      }
+    };
+    reg.addEventListener('updatefound', onUpdateFound, { once: true });
+
+    // 1. Ask active Service Worker directly (bypasses aggressive iOS HTTP caching under strict page CSP)
+    const activeWorker = reg.active || navigator.serviceWorker.controller;
+    const swReply = await queryServiceWorkerForUpdate(activeWorker);
+
+    // 2. Also run standard SW registration.update() to install any newer sw.js cleanly
+    let regUpdateOk = false;
+    try {
+      await reg.update();
+      regUpdateOk = true;
+    } catch {
+      // Non-fatal if swReply already verified version status
+    }
+
+    if (swReply?.hasUpdate || foundNew || reg.installing || reg.waiting || state.updateAvailable) {
+      if (reg.installing) {
+        await new Promise((resolve) => {
+          const nw = reg.installing;
+          const timer = setTimeout(resolve, 3000);
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'activated' || nw.state === 'installed' || nw.state === 'redundant') {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+        });
+      }
+      state.updateAvailable = true;
+      syncUpdateUI();
+      showToast('Update ready — reloading Baseline...');
+      setTimeout(() => window.location.reload(), 600);
+    } else if (swReply?.ok || regUpdateOk) {
+      const timeStr = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      syncUpdateUI(`Up to date (${APP_VERSION}) · Checked at ${timeStr}`);
+      showToast(`Baseline is up to date (${APP_VERSION}).`);
+    } else {
+      syncUpdateUI(`Could not check right now (${APP_VERSION}).`);
+      showToast('Unable to reach GitHub Pages right now.');
+    }
+  } catch {
+    syncUpdateUI(`Could not check right now (${APP_VERSION}).`);
+    showToast('Unable to check for updates while offline.');
+  } finally {
+    els.checkUpdateBtn.disabled = false;
+    if (!state.updateAvailable) {
+      els.checkUpdateBtn.textContent = 'Check for Updates';
+    }
+  }
+}
+
+// Service Worker Registration (Offline Airplane Mode support + Update listener)
 function registerServiceWorker() {
+  syncUpdateUI();
   if (!('serviceWorker' in navigator)) return;
+
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) {
+      state.updateAvailable = true;
+      syncUpdateUI();
+    }
+    hadController = true;
+  });
+
   navigator.serviceWorker
-    .register('./sw.js', { scope: './' })
+    .register('./sw.js', { scope: './', updateViaCache: 'none' })
     .then((reg) => {
+      swRegistration = reg;
       if (reg.active || reg.installing || reg.waiting) {
         state.swReady = true;
         updateNetworkBadge();
       }
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        state.updateAvailable = true;
+        syncUpdateUI();
+      }
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            state.updateAvailable = true;
+            syncUpdateUI();
+          }
+        });
+      });
     })
     .catch(() => {
       // Non-fatal on file:// or restricted environments

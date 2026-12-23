@@ -13,9 +13,9 @@
 export const LANDMARK_KEYS = ['head', 'shoulder', 'waist'];
 
 export const LANDMARK_META = {
-  head: { label: 'Head', short: 'H', hint: 'top of head / eye level' },
-  shoulder: { label: 'Shoulder', short: 'S', hint: 'collarbone / shoulder line' },
-  waist: { label: 'Waist', short: 'W', hint: 'navel / waist center' },
+  head: { label: 'Head', short: 'H', hint: 'eyes / chin', color: '#7ea3c2' },
+  shoulder: { label: 'Shoulder', short: 'S', hint: 'collarbone', color: '#d2a467' },
+  waist: { label: 'Waist', short: 'W', hint: 'navel / waist', color: '#6da892' },
 };
 
 const DEG2RAD = Math.PI / 180;
